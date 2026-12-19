@@ -189,7 +189,7 @@ function coverInitial(title: string): string {
 
 .shelf-admin-stars {
   font-size: 0.75rem;
-  color: #f59e0b;
+  color: var(--rin-warning, #f59e0b);
   letter-spacing: 0.04em;
 }
 

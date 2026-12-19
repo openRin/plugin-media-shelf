@@ -43,7 +43,7 @@ export function ShelfPosterCard({ item, site }: { item: MediaShelfItem; site: Th
         : "";
 
   return (
-    <article class="rin-shelf-card">
+    <article class="rin-shelf-card" data-shelf-card="">
       <div class="rin-shelf-cover">
         {item.coverUrl ? (
           <img

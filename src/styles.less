@@ -34,6 +34,7 @@
   font-size: 0.8125rem;
   line-height: 1.2;
   text-decoration: none;
+  cursor: pointer;
   transition:
     border-color var(--rin-motion-fast, 150ms),
     background-color var(--rin-motion-fast, 150ms),
@@ -42,6 +43,11 @@
   &:hover {
     color: var(--rin-text);
     border-color: var(--rin-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
   }
 
   &.is-active {
@@ -55,6 +61,15 @@
     color: var(--rin-text);
     background: var(--rin-surface-muted);
     border-color: var(--rin-text-muted);
+  }
+}
+
+.rin-shelf-results {
+  transition: opacity var(--rin-motion-fast, 150ms);
+
+  &[data-shelf-loading="true"] {
+    opacity: 0.55;
+    pointer-events: none;
   }
 }
 
@@ -164,7 +179,7 @@
 .rin-shelf-stars {
   font-size: 0.78rem;
   letter-spacing: 0.06em;
-  color: #f59e0b;
+  color: var(--rin-warning, #f59e0b);
   line-height: 1;
 }
 
@@ -234,7 +249,16 @@
 }
 
 @media (max-width: 640px) {
-  .rin-shelf-grid {
+  .rin-shelf-results {
+  transition: opacity var(--rin-motion-fast, 150ms);
+
+  &[data-shelf-loading="true"] {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+}
+
+.rin-shelf-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem;
   }

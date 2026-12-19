@@ -6,6 +6,7 @@
 - **Optional Bangumi Auto-Sync**: Configure a public `bgm.tv` username to sync collections with automatic deduplication via Queue or scheduled cron.
 - **Admin Console & MCP Tools**: Manage entries from the `/shelf` Admin page or through `list_shelf_items`, `upsert_shelf_item`, and `delete_shelf_item` MCP tools.
 - **Four-Locale Support**: Full English, Simplified Chinese, Traditional Chinese, and Japanese UI and server error translations.
+- **R2 Static Mirror & Progressive Enhancement**: Supports `/shelf` and `/shelf/page/:page` static pagination, multi-locale `mirrorPaths` pre-rendering (capped at 20 pages), incremental `plugin:media-shelf` cache invalidation, and a zero-Vue interactive filter/pagination Island.
 
 ## Install & Quick Start
 
@@ -34,8 +35,15 @@ RIN_PLUGINS="openRin/plugin-media-shelf#main"
 ### Manifest & Entry Points
 
 - Plugin ID: `media-shelf` (`manifestVersion: 2`, `kind: "plugin"`, `defaultEnabled: true`)
-- Entries: `./src/server.ts`, `./src/ssr.tsx`, `./src/admin.ts`, `./src/migrations.ts`, `./src/styles.less`
+- Entries: `./src/server.ts`, `./src/ssr.tsx`, `./src/admin.ts`, `./src/island.ts` (island key `media-shelf:shelf`), `./src/migrations.ts`, `./src/styles.less`
+- Static Mirror: `/shelf` declares `pluginId: "media-shelf"` and `mirrorPaths` (multi-locale `/shelf` and `/shelf/page/:page`, capped at 20 pages); admin mutations emit `X-Rin-Cache-Scope: plugin:media-shelf` for incremental refresh.
 - Storage: `media_shelf_items` table (`ownedTables`) and `site_settings` key `mediaShelf.config`
+
+### Public Read HTTP API (`/api/v1/media-shelf`)
+
+| Method & Path | Description |
+| --- | --- |
+| `GET /items` | Anonymous paginated listing with optional `category`, `status` (accepting `all`), `page` (default `1`), and `pageSize` (default `24`, max `60`). Returns `{ items, total, page, pageSize, counts }` with `Cache-Control: public, max-age=60, s-maxage=120`. |
 
 ### Admin HTTP API (`/api/v1/admin/media-shelf`, requires `site:manage`)
 
