@@ -97,7 +97,7 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       const input = c.req.valid<CreateShelfItemInput>("json");
       const item = await createManualShelfItem(db, input);
       await bumpCacheEpochSafe(db);
-      setCacheScope(c, "full");
+      setCacheScope(c, "plugin:media-shelf");
       return c.json(item, 201);
     },
   );
@@ -118,7 +118,7 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
         return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
       }
       await bumpCacheEpochSafe(db);
-      setCacheScope(c, "full");
+      setCacheScope(c, "plugin:media-shelf");
       return c.json(updated);
     },
   );
@@ -135,7 +135,7 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
     }
     await bumpCacheEpochSafe(db);
-    setCacheScope(c, "full");
+    setCacheScope(c, "plugin:media-shelf");
     return c.json({ ok: true, id });
   });
 
@@ -150,7 +150,7 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
     async (c) => {
       const input = c.req.valid<MediaShelfConfigInput>("json");
       const saved = await writeMediaShelfConfig(c.get("rawDb"), input);
-      setCacheScope(c, "full");
+      setCacheScope(c, "plugin:media-shelf");
       return c.json(saved);
     },
   );
@@ -187,7 +187,7 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       syncTypes: config.syncTypes,
       fetchImpl: deps.fetchImpl,
     });
-    setCacheScope(c, "full");
+    setCacheScope(c, "plugin:media-shelf");
     return c.json({
       queued: false,
       mode: "inline",

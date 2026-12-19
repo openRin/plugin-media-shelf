@@ -47,6 +47,12 @@ export const mediaShelfServerPlugin = defineServerPlugin({
       ),
     );
 
+    ctx.onDispose(
+      router.lazy("/v1/media-shelf", () =>
+        import("./server/public-routes.ts").then((m) => m.createMediaShelfPublicRoutes()),
+      ),
+    );
+
     ctx.on("sitemap:urls", (urls) => [
       ...(Array.isArray(urls) ? urls : []),
       { path: "/shelf", changefreq: "weekly", priority: 0.5 },

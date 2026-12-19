@@ -28,10 +28,14 @@
   "server": "./src/server.ts",
   "ssr": "./src/ssr.tsx",
   "admin": "./src/admin.ts",
+  "islands": {
+    "shelf": "./src/island.ts"
+  },
   "migrations": "./src/migrations.ts",
   "styles": "./src/styles.less",
   "serverCapabilities": {
-    "routes": ["/v1/admin/media-shelf"],
+    "routes": ["/v1/admin/media-shelf", "/v1/media-shelf"],
+    "publicReadRoutes": ["/v1/media-shelf"],
     "events": ["sitemap:urls"],
     "services": ["mcp", "queue", "cron"]
   }

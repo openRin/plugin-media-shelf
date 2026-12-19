@@ -22,8 +22,14 @@ import {
 import { CreateShelfItemSchema, sanitizeHttpUrl } from "../lib/types.ts";
 import { MEDIA_SHELF_MIGRATIONS } from "../migrations.ts";
 import { MEDIA_SHELF_MCP_TOOLS } from "../server/mcp-tools.ts";
+import { createMediaShelfPublicRoutes } from "../server/public-routes.ts";
 import { createMediaShelfRoutes } from "../server/routes.ts";
-import { mediaShelfSsrPlugin, type ShelfPageData } from "../ssr.tsx";
+import {
+  buildShelfHref,
+  mediaShelfSsrPlugin,
+  resolveShelfMirrorPaths,
+  type ShelfPageData,
+} from "../ssr.tsx";
 
 function createSqliteD1(): { d1: RinD1Database; sqlite: Database } {
   const sqlite = new Database(":memory:");
@@ -299,9 +305,9 @@ describe("Bangumi sync & deduplication", () => {
 });
 
 describe("SSR /shelf page", () => {
-  it("registers nav item and renders poster cards, filters, and pagination", async () => {
+  it("registers nav item and renders poster cards, filters, path pagination, and island", async () => {
     const { d1 } = createSqliteD1();
-    for (let i = 1; i <= 22; i++) {
+    for (let i = 1; i <= 26; i++) {
       await createManualShelfItem(
         d1,
         {
@@ -311,20 +317,28 @@ describe("SSR /shelf page", () => {
           progress: 3,
           totalProgress: 12,
           rating: 4,
-          coverUrl: i === 22 ? "https://example.com/22.jpg" : "",
-          externalUrl: i === 22 ? "https://bgm.tv/subject/22" : "",
-          note: i === 22 ? "Great pacing" : "",
+          coverUrl: i === 26 ? "https://example.com/26.jpg" : "",
+          externalUrl: i === 26 ? "https://bgm.tv/subject/26" : "",
+          note: i === 26 ? "Great pacing" : "",
         },
         new Date(Date.UTC(2026, 0, i)).toISOString(),
       );
     }
 
-    let registeredPage: SsrPageDefinition<ShelfPageData> | null = null;
+    let registeredPage: (SsrPageDefinition<ShelfPageData> & {
+      pluginId?: string;
+      mirrorPaths?: (ctx: {
+        db: RinD1Database;
+        locales: readonly string[];
+        defaultLocale: string;
+      }) => Promise<string[]>;
+    }) | null = null;
     let navCount = 0;
+    const islandCalls: Array<{ name: string; hydrate?: string; props: Record<string, unknown> }> = [];
 
     const fakeSsr: SsrRegistryService = {
       addPage<TData>(def: SsrPageDefinition<TData>) {
-        registeredPage = def as unknown as SsrPageDefinition<ShelfPageData>;
+        registeredPage = def as unknown as typeof registeredPage;
         return () => {};
       },
       addSlot: () => () => {},
@@ -356,7 +370,13 @@ describe("SSR /shelf page", () => {
 
     expect(navCount).toBe(1);
     expect(registeredPage).not.toBeNull();
+    expect(registeredPage!.pluginId).toBe("media-shelf");
+    expect(typeof registeredPage!.mirrorPaths).toBe("function");
     expect(registeredPage!.match("/shelf")).toEqual({});
+    expect(registeredPage!.match("/shelf/")).toEqual({});
+    expect(registeredPage!.match("/shelf/page/2")).toEqual({ page: "2" });
+    expect(registeredPage!.match("/shelf/page/2/")).toEqual({ page: "2" });
+    expect(registeredPage!.match("/shelf/page/0")).toBeNull();
     expect(registeredPage!.match("/other")).toBeNull();
 
     const url = new URL("https://example.com/shelf?category=anime&page=1");
@@ -365,8 +385,16 @@ describe("SSR /shelf page", () => {
       {},
     );
     expect(loaded).not.toBeNull();
-    expect(loaded!.data.total).toBe(11);
-    expect(loaded!.data.items[0]?.title).toBe("Shelf Item 22");
+    expect(loaded!.data.total).toBe(13);
+    expect(loaded!.data.items[0]?.title).toBe("Shelf Item 26");
+
+    const page2Loaded = await registeredPage!.load(
+      { path: "/shelf/page/2", url: new URL("https://example.com/shelf/page/2"), db: d1, site: {}, preloadedSite: {} },
+      { page: "2" },
+    );
+    expect(page2Loaded!.data.page).toBe(2);
+    expect(page2Loaded!.data.items.length).toBe(2);
+    expect(page2Loaded!.data.items.map((i) => i.title)).toEqual(["Shelf Item 2", "Shelf Item 1"]);
 
     const allLoaded = await registeredPage!.load(
       { path: "/shelf", url: new URL("https://example.com/shelf?page=1"), db: d1, site: {}, preloadedSite: {} },
@@ -386,18 +414,164 @@ describe("SSR /shelf page", () => {
       },
       render: { origin: "https://example.com", pathname: "/shelf" },
       slots: {},
-      renderIsland: () => null,
+      renderIsland: (call) => {
+        islandCalls.push(call);
+        return null;
+      },
       url: new URL("https://example.com/shelf?page=1"),
     }) as SsrNode;
 
     const html = renderNode(rendered);
-    expect(html).toContain("Shelf Item 22");
+    expect(html).toContain("Shelf Item 26");
     expect(html).toContain("Great pacing");
-    expect(html).toContain("https://example.com/22.jpg");
+    expect(html).toContain("https://example.com/26.jpg");
     expect(html).toContain("?category=anime");
-    expect(html).toContain("?page=2");
+    expect(html).toContain('href="/shelf/page/2"');
+    expect(html).toContain("data-shelf-page");
+    expect(html).toContain("data-shelf-categories");
+    expect(html).toContain("data-shelf-statuses");
+    expect(html).toContain("data-shelf-grid");
+    expect(html).toContain("data-shelf-pagination");
+    expect(html).toContain("data-shelf-page-link=\"2\"");
     expect(html).toContain("★★★★☆");
     expect(html).toContain("rin-shelf-progress-bar");
+
+    expect(islandCalls.length).toBe(1);
+    expect(islandCalls[0]!.name).toBe("media-shelf:shelf");
+    expect(islandCalls[0]!.hydrate).toBe("idle");
+    expect(islandCalls[0]!.props.pageSize).toBe(24);
+    expect(islandCalls[0]!.props.basePath).toBe("/shelf");
+    expect(islandCalls[0]!.props.labels).toBeTruthy();
+
+    expect(buildShelfHref({ page: 2, locale: "zh-CN", defaultLocale: "en" })).toBe("/zh-cn/shelf/page/2");
+    expect(buildShelfHref({ category: "anime", page: 2, locale: "zh-CN", defaultLocale: "en" })).toBe(
+      "/zh-cn/shelf?category=anime&page=2",
+    );
+  });
+
+  it("computes localized mirrorPaths capped at 20 pages", async () => {
+    const { d1 } = createSqliteD1();
+    const stmt = d1.prepare(
+      `INSERT INTO media_shelf_items (
+        category, status, title, original_title, cover_url, external_url,
+        source, source_id, progress, total_progress, rating, note, updated_at, created_at
+      ) VALUES ('anime', 'watching', ?, '', '', '', 'manual', NULL, 0, 0, 0, '', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    );
+    await d1.batch(Array.from({ length: 520 }, (_, idx) => stmt.bind(`Item ${idx + 1}`)));
+
+    const paths = await resolveShelfMirrorPaths({
+      db: d1,
+      locales: ["en", "zh-CN"],
+      defaultLocale: "en",
+    });
+    expect(paths).toContain("/shelf");
+    expect(paths).toContain("/shelf/page/20");
+    expect(paths).not.toContain("/shelf/page/21");
+    expect(paths).toContain("/zh-cn/shelf");
+    expect(paths).toContain("/zh-cn/shelf/page/20");
+    expect(paths.length).toBe(40);
+  });
+});
+
+describe("Public API, cache scopes & manifest", () => {
+  it("serves GET /v1/media-shelf/items with filtering, pagination, counts, and cache headers", async () => {
+    const { d1 } = createSqliteD1();
+    await createManualShelfItem(d1, { category: "anime", status: "watching", title: "A1" }, "2026-01-01T00:00:00.000Z");
+    await createManualShelfItem(d1, { category: "anime", status: "completed", title: "A2" }, "2026-01-02T00:00:00.000Z");
+    await createManualShelfItem(d1, { category: "book", status: "watching", title: "B1" }, "2026-01-03T00:00:00.000Z");
+
+    const { Router } = await import("@openrin/contracts/router");
+    const outer = new Router();
+    outer.use("*", async (c, next) => {
+      c.set("rawDb" as never, d1 as never);
+      await next();
+    });
+    outer.route("/v1/media-shelf", createMediaShelfPublicRoutes());
+
+    const res = await outer.fetch(
+      new Request("https://example.com/v1/media-shelf/items?category=anime&status=all&page=1&pageSize=120"),
+      { DB: d1 } as never,
+      {} as never,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=60, s-maxage=120");
+    const body = (await res.json()) as {
+      items: Array<{ title: string }>;
+      total: number;
+      page: number;
+      pageSize: number;
+      counts: {
+        total: number;
+        categories: Record<string, number>;
+        statuses: Record<string, number>;
+      };
+    };
+    expect(body.items.map((i) => i.title)).toEqual(["A2", "A1"]);
+    expect(body.total).toBe(2);
+    expect(body.page).toBe(1);
+    expect(body.pageSize).toBe(60);
+    expect(body.counts.total).toBe(3);
+    expect(body.counts.categories).toEqual({ anime: 2, book: 1, movie: 0, game: 0 });
+    expect(body.counts.statuses).toEqual({ watching: 2, completed: 1, wishlist: 0, dropped: 0 });
+
+    const pagedRes = await outer.fetch(
+      new Request("https://example.com/v1/media-shelf/items?category=all&page=2&pageSize=2"),
+      { DB: d1 } as never,
+      {} as never,
+    );
+    const pagedBody = (await pagedRes.json()) as { items: Array<{ title: string }>; total: number; page: number };
+    expect(pagedBody.total).toBe(3);
+    expect(pagedBody.page).toBe(2);
+    expect(pagedBody.items.map((i) => i.title)).toEqual(["A1"]);
+  });
+
+  it("emits plugin:media-shelf cache scope on admin mutations and exposes island in manifest", async () => {
+    const { d1 } = createSqliteD1();
+    const { Router } = await import("@openrin/contracts/router");
+    const outer = new Router();
+    outer.use("*", async (c, next) => {
+      c.set("rawDb" as never, d1 as never);
+      c.set("user" as never, {
+        id: 1,
+        username: "admin",
+        displayName: "Admin",
+        role: "admin",
+        avatarUrl: null,
+        email: "admin@example.com",
+      } as never);
+      await next();
+    });
+    outer.route("/v1/admin/media-shelf", createMediaShelfRoutes());
+
+    const createRes = await outer.fetch(
+      new Request("https://example.com/v1/admin/media-shelf/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: "movie", status: "completed", title: "Arrival" }),
+      }),
+      { DB: d1 } as never,
+      {} as never,
+    );
+    expect(createRes.status).toBe(201);
+    expect(createRes.headers.get("X-Rin-Cache-Scope")).toBe("plugin:media-shelf");
+
+    const manifest = (await import("../../rin.plugin.json")) as {
+      default: {
+        islands?: Record<string, string>;
+        serverCapabilities?: { routes?: string[]; publicReadRoutes?: string[] };
+      };
+    };
+    expect(manifest.default.islands?.shelf).toBe("./src/island.ts");
+    expect(manifest.default.serverCapabilities?.routes).toEqual([
+      "/v1/admin/media-shelf",
+      "/v1/media-shelf",
+    ]);
+    expect(manifest.default.serverCapabilities?.publicReadRoutes).toEqual(["/v1/media-shelf"]);
+
+    const pkg = (await import("../../package.json")) as {
+      default: { exports?: Record<string, string> };
+    };
+    expect(pkg.default.exports?.["./island"]).toBe("./src/island.ts");
   });
 });
 

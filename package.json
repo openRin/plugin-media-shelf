@@ -16,6 +16,7 @@
     ".": "./src/server.ts",
     "./ssr": "./src/ssr.tsx",
     "./admin": "./src/admin.ts",
+    "./island": "./src/island.ts",
     "./migrations": "./src/migrations.ts",
     "./styles.less": "./src/styles.less",
     "./rin.plugin.json": "./rin.plugin.json"

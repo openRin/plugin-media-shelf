@@ -13,7 +13,9 @@ export type ShelfStatus = (typeof SHELF_STATUSES)[number];
 export const SHELF_SOURCES = ["manual", "bangumi"] as const;
 export type ShelfSource = (typeof SHELF_SOURCES)[number];
 
-export const SHELF_PUBLIC_PAGE_SIZE = 20;
+export const SHELF_PUBLIC_PAGE_SIZE = 24;
+export const SHELF_PUBLIC_MAX_PAGE_SIZE = 60;
+export const SHELF_MAX_MIRROR_PAGES = 20;
 export const SHELF_ADMIN_PAGE_SIZE = 20;
 export const SHELF_MAX_TITLE_LENGTH = 200;
 export const SHELF_MAX_URL_LENGTH = 1000;
