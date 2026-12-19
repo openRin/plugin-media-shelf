@@ -1,0 +1,38 @@
+{
+  "manifestVersion": 2,
+  "id": "media-shelf",
+  "kind": "plugin",
+  "name": "Media Shelf",
+  "version": "1.0.0",
+  "author": "openRin",
+  "description": "Anime, books, movies, and games shelf (/shelf) with optional Bangumi sync and MCP tools",
+  "i18n": {
+    "en": {
+      "name": "Media Shelf",
+      "description": "Anime, books, movies, and games shelf (/shelf) with optional Bangumi sync and MCP tools"
+    },
+    "zh-CN": {
+      "name": "书影音与追番墙",
+      "description": "书影音与追番记录墙（/shelf），支持手动管理、可选 Bangumi 同步与 MCP 工具"
+    },
+    "zh-TW": {
+      "name": "書影音與追番牆",
+      "description": "書影音與追番記錄牆（/shelf），支援手動管理、可選 Bangumi 同步與 MCP 工具"
+    },
+    "ja": {
+      "name": "本・映画・アニメ棚",
+      "description": "アニメ・本・映画・ゲームの記録棚（/shelf）。Bangumi 同期と MCP ツールに対応"
+    }
+  },
+  "defaultEnabled": true,
+  "server": "./src/server.ts",
+  "ssr": "./src/ssr.tsx",
+  "admin": "./src/admin.ts",
+  "migrations": "./src/migrations.ts",
+  "styles": "./src/styles.less",
+  "serverCapabilities": {
+    "routes": ["/v1/admin/media-shelf"],
+    "events": ["sitemap:urls"],
+    "services": ["mcp", "queue", "cron"]
+  }
+}

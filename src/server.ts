@@ -1,0 +1,90 @@
+import { defineServerPlugin, type QueueService } from "@openrin/plugin-kernel/server";
+import { registerMcpToolList } from "@openrin/server/mcp-helpers";
+import { syncBangumiCollections } from "./lib/bangumi-sync.ts";
+import { readMediaShelfConfig } from "./lib/shelf-store.ts";
+import {
+  isShelfCategory,
+  MEDIA_SHELF_CRON_ID,
+  MEDIA_SHELF_SYNC_TASK,
+  type ShelfCategory,
+} from "./lib/types.ts";
+import { ensureMediaShelfTables, MEDIA_SHELF_MIGRATIONS } from "./migrations.ts";
+import { registerMediaShelfServerErrors } from "./server/errors.ts";
+import { MEDIA_SHELF_MCP_TOOLS } from "./server/mcp-tools.ts";
+
+registerMediaShelfServerErrors();
+
+export { MEDIA_SHELF_MIGRATIONS };
+
+function parseSyncTypesFromTask(raw: unknown): ShelfCategory[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const filtered = raw.filter((item): item is ShelfCategory => isShelfCategory(item));
+  return filtered.length > 0 ? filtered : undefined;
+}
+
+export const mediaShelfServerPlugin = defineServerPlugin({
+  id: "media-shelf",
+  name: "Media Shelf",
+  description:
+    "Anime, books, movies, and games shelf (/shelf) with optional Bangumi sync and MCP tools",
+  version: "1.0.0",
+  defaultEnabled: true,
+  ownedTables: ["media_shelf_items"],
+  migrations: MEDIA_SHELF_MIGRATIONS,
+  inject: { required: ["router"], optional: ["queue", "cron", "mcp"] },
+  apply(ctx) {
+    registerMediaShelfServerErrors();
+    const router = ctx.require("router");
+
+    let queueService: QueueService | undefined =
+      typeof ctx.service === "function" ? ctx.service("queue") : undefined;
+
+    ctx.onDispose(
+      router.lazy("/v1/admin/media-shelf", () =>
+        import("./server/routes.ts").then((m) =>
+          m.createMediaShelfRoutes({ getQueue: () => queueService }),
+        ),
+      ),
+    );
+
+    ctx.on("sitemap:urls", (urls) => [
+      ...(Array.isArray(urls) ? urls : []),
+      { path: "/shelf", changefreq: "weekly", priority: 0.5 },
+    ]);
+
+    ctx.inject(["queue"], (qCtx) => {
+      const queue = qCtx.require("queue");
+      queueService = queue;
+      qCtx.onDispose(() => {
+        if (queueService === queue) queueService = undefined;
+      });
+      qCtx.onDispose(
+        queue.register(MEDIA_SHELF_SYNC_TASK, async (data, taskCtx) => {
+          await ensureMediaShelfTables(taskCtx.db);
+          const username = typeof data.username === "string" ? data.username.trim() : undefined;
+          const syncTypes = parseSyncTypesFromTask(data.syncTypes);
+          await syncBangumiCollections(taskCtx.db, { username, syncTypes });
+        }),
+      );
+    });
+
+    ctx.inject(["cron"], (cCtx) => {
+      const cron = cCtx.require("cron");
+      cCtx.onDispose(
+        cron.register(MEDIA_SHELF_CRON_ID, async ({ db }) => {
+          const config = await readMediaShelfConfig(db);
+          if (!config.autoSync || !config.bangumiUsername) return;
+          await ensureMediaShelfTables(db);
+          await syncBangumiCollections(db, {
+            username: config.bangumiUsername,
+            syncTypes: config.syncTypes,
+          });
+        }),
+      );
+    });
+
+    registerMcpToolList(ctx, MEDIA_SHELF_MCP_TOOLS);
+  },
+});
+
+export default mediaShelfServerPlugin;
