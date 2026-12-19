@@ -8,7 +8,7 @@ import {
   type SsrRegistryService,
 } from "@openrin/plugin-kernel/ssr";
 import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
-import { Column, Container, Row, Text } from "@openrin/ui/ssr";
+import { Column, Container, Text } from "@openrin/ui/ssr";
 import { registerMediaShelfPublicI18n } from "./i18n/public.ts";
 import type { MediaShelfIslandLabels } from "./island.ts";
 import { buildShelfFilterWhere, mapShelfRow, type RawMediaShelfRow } from "./lib/shelf-store.ts";
@@ -381,7 +381,7 @@ export const mediaShelfSsrPlugin = defineSsrPlugin({
                   hidden={totalPages <= 1}
                 >
                   {totalPages > 1 ? (
-                    <Row gap={3} align="center" justify="center">
+                    <div class="rin-shelf-pagination-bar">
                       {data.page > 1 ? (
                         <a
                           href={buildShelfHref({
@@ -393,12 +393,12 @@ export const mediaShelfSsrPlugin = defineSsrPlugin({
                           })}
                           rel="prev"
                           data-shelf-page-link={String(data.page - 1)}
-                          class="rin-shelf-pill"
+                          class="rin-shelf-pill rin-shelf-page-prev"
                         >
                           {s.t("mediaShelf.prevPage")}
                         </a>
                       ) : null}
-                      <Text size="xs" tone="muted">
+                      <Text size="xs" tone="muted" class="rin-shelf-page-info">
                         {s.t("mediaShelf.pageInfo", { page: data.page, totalPages })}
                       </Text>
                       {data.page < totalPages ? (
@@ -412,12 +412,12 @@ export const mediaShelfSsrPlugin = defineSsrPlugin({
                           })}
                           rel="next"
                           data-shelf-page-link={String(data.page + 1)}
-                          class="rin-shelf-pill"
+                          class="rin-shelf-pill rin-shelf-page-next"
                         >
                           {s.t("mediaShelf.nextPage")}
                         </a>
                       ) : null}
-                    </Row>
+                    </div>
                   ) : null}
                 </nav>
 

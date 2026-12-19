@@ -432,7 +432,12 @@ describe("SSR /shelf page", () => {
     expect(html).toContain("data-shelf-statuses");
     expect(html).toContain("data-shelf-grid");
     expect(html).toContain("data-shelf-pagination");
+    expect(html).toContain('class="rin-shelf-pagination-bar"');
+    expect(html).toContain("rin-shelf-page-info");
+    expect(html).toContain("rin-shelf-page-next");
     expect(html).toContain("data-shelf-page-link=\"2\"");
+    const css = await Bun.file(new URL("../styles.less", import.meta.url)).text();
+    expect(css).toContain("grid-template-columns: 1fr auto 1fr;");
     expect(html).toContain("★★★★☆");
     expect(html).toContain("rin-shelf-progress-bar");
 

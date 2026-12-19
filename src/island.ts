@@ -162,17 +162,21 @@ function syncPills(container: HTMLElement, basePath: string, st: ShelfState): vo
 function renderPagination(target: HTMLElement, basePath: string, st: ShelfState, total: number, labels: MediaShelfIslandLabels): void {
   const totalPages = Math.max(1, Math.ceil(total / Math.max(1, st.pageSize)));
   if (totalPages <= 1) { target.hidden = true; target.replaceChildren(); return; }
-  const row = el("div", "rin-row");
-  Object.assign(row.dataset, { gap: "3", align: "center", justify: "center" });
-  const link = (label: string, p: number, rel: string) => {
-    const a = el("a", "rin-shelf-pill", label);
+  const row = el("div", "rin-shelf-pagination-bar");
+  const link = (label: string, p: number, rel: string, cls: string) => {
+    const a = el("a", `rin-shelf-pill ${cls}`, label);
     Object.assign(a, { href: buildHref(basePath, { ...st, page: p }), rel });
     a.setAttribute("data-shelf-page-link", String(p));
     return a;
   };
-  const info = el("span", "rin-text", fmt(labels.pageInfoTemplate, { page: st.page, totalPages }));
+  const info = el("span", "rin-text rin-shelf-page-info", fmt(labels.pageInfoTemplate, { page: st.page, totalPages }));
   Object.assign(info.dataset, { size: "xs", tone: "muted" });
-  add(row, st.page > 1 && link(labels.prevPage, st.page - 1, "prev"), info, st.page < totalPages && link(labels.nextPage, st.page + 1, "next"));
+  add(
+    row,
+    st.page > 1 && link(labels.prevPage, st.page - 1, "prev", "rin-shelf-page-prev"),
+    info,
+    st.page < totalPages && link(labels.nextPage, st.page + 1, "next", "rin-shelf-page-next"),
+  );
   target.hidden = false;
   target.replaceChildren(row);
 }
