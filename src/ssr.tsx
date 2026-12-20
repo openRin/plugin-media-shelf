@@ -8,7 +8,7 @@ import {
   type SsrRegistryService,
 } from "@openrin/plugin-kernel/ssr";
 import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
-import { Column, Container, Text } from "@openrin/ui/ssr";
+import { Container, Text } from "@openrin/ui/ssr";
 import { registerMediaShelfPublicI18n } from "./i18n/public.ts";
 import type { MediaShelfIslandLabels } from "./island.ts";
 import { buildShelfFilterWhere, mapShelfRow, type RawMediaShelfRow } from "./lib/shelf-store.ts";
@@ -276,14 +276,9 @@ export const mediaShelfSsrPlugin = defineSsrPlugin({
             <Container>
               <div class="rin-shelf-page" data-shelf-page="">
                 <header class="rin-shelf-header">
-                  <Column gap={2}>
-                    <Text as="h1" size="xl" weight="bold">
-                      {pageTitle}
-                    </Text>
-                    <Text size="sm" tone="muted">
-                      {s.t("mediaShelf.pageSubtitle")}
-                    </Text>
-                  </Column>
+                  <Text as="h1" size="xl" weight="bold">
+                    {pageTitle}
+                  </Text>
 
                   <div class="rin-shelf-filters">
                     <nav

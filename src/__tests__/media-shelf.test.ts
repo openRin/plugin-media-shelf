@@ -422,6 +422,7 @@ describe("SSR /shelf page", () => {
     }) as SsrNode;
 
     const html = renderNode(rendered);
+    expect(html).not.toContain("mediaShelf.pageSubtitle");
     expect(html).toContain("Shelf Item 26");
     expect(html).toContain("Great pacing");
     expect(html).toContain("https://example.com/26.jpg");
