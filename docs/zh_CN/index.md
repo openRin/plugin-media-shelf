@@ -8,6 +8,12 @@
 - **四语言支持**：内置简体中文、繁体中文、English 与日本語界面及错误提示。
 - **R2 静态镜像与交互增强**：支持 `/shelf` 与 `/shelf/page/:page` 静态路径分页、`mirrorPaths` 多语言预渲染（上限 20 页）、`plugin:media-shelf` 增量缓存失效，以及零 Vue 的客户端筛选与翻页 Island。
 
+## 界面预览
+
+![书影音与追番墙 /shelf 公开海报墙，支持分类与状态筛选](/screenshots/plugin-media-shelf-public.webp)
+
+![书影音墙管理后台条目卡片与进度评分编辑视图](/screenshots/plugin-media-shelf-admin.webp)
+
 ## 安装与快速上手
 
 1. 在站点部署环境变量 `RIN_PLUGINS` 中添加本仓库：

@@ -8,6 +8,12 @@
 - **Four-Locale Support**: Full English, Simplified Chinese, Traditional Chinese, and Japanese UI and server error translations.
 - **R2 Static Mirror & Progressive Enhancement**: Supports `/shelf` and `/shelf/page/:page` static pagination, multi-locale `mirrorPaths` pre-rendering (capped at 20 pages), incremental `plugin:media-shelf` cache invalidation, and a zero-Vue interactive filter/pagination Island.
 
+## Preview
+
+![Media Shelf /shelf public poster wall with category and status filters](/screenshots/plugin-media-shelf-public.webp)
+
+![Media Shelf admin item cards with progress and rating controls](/screenshots/plugin-media-shelf-admin.webp)
+
 ## Install & Quick Start
 
 1. Add the repository to `RIN_PLUGINS` in your OpenRin deployment environment:
