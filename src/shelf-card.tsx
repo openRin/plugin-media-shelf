@@ -1,5 +1,7 @@
 /** @jsxImportSource @openrin/jsx */
 import type { ThemeSiteViewModel } from "@openrin/theme-sdk";
+import { Icon } from "@openrin/ui/ssr";
+import { ExternalLink } from "lucide";
 import type { MediaShelfTranslationKey } from "./i18n/index.ts";
 import type { MediaShelfItem, ShelfCategory, ShelfStatus } from "./lib/types.ts";
 
@@ -22,12 +24,12 @@ function getCoverInitial(title: string): string {
   return trimmed ? Array.from(trimmed)[0]!.toUpperCase() : "·";
 }
 
-function renderStarsText(rating: number): string {
-  const clamped = Math.max(0, Math.min(5, Math.trunc(rating)));
-  return "★".repeat(clamped) + "☆".repeat(5 - clamped);
+function clampRating(rating: number): number {
+  return Math.max(0, Math.min(5, Math.trunc(rating)));
 }
 
 export function ShelfPosterCard({ item, site }: { item: MediaShelfItem; site: ThemeSiteViewModel }) {
+  const rating = clampRating(item.rating);
   const pct =
     item.totalProgress > 0
       ? Math.min(100, Math.round((item.progress / item.totalProgress) * 100))
@@ -41,6 +43,7 @@ export function ShelfPosterCard({ item, site }: { item: MediaShelfItem; site: Th
       : item.progress > 0
         ? site.t("mediaShelf.progressOnly", { progress: item.progress })
         : "";
+  const hasMetrics = rating > 0 || Boolean(progressLabel);
 
   return (
     <article class="rin-shelf-card" data-shelf-card="">
@@ -58,57 +61,65 @@ export function ShelfPosterCard({ item, site }: { item: MediaShelfItem; site: Th
             {getCoverInitial(item.title)}
           </span>
         )}
-        <div class="rin-shelf-cover-badges">
-          <span class="rin-shelf-badge">{site.t(CATEGORY_LABEL_KEY[item.category])}</span>
-          <span class="rin-shelf-badge is-status">{site.t(STATUS_LABEL_KEY[item.status])}</span>
-        </div>
       </div>
 
       <div class="rin-shelf-body">
-        <h2 class="rin-shelf-title">
-          {item.externalUrl ? (
-            <a href={item.externalUrl} target="_blank" rel="noopener noreferrer">
-              {item.title}
-            </a>
-          ) : (
-            item.title
-          )}
-        </h2>
-
-        {item.rating > 0 ? (
-          <div
-            class="rin-shelf-stars"
-            aria-label={site.t("mediaShelf.ratingStars", { count: item.rating })}
-          >
-            {renderStarsText(item.rating)}
+        <div class="rin-shelf-head">
+          <h2 class="rin-shelf-title">
+            {item.externalUrl ? (
+              <a
+                class="rin-shelf-title-link"
+                href={item.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {item.title}
+                <Icon icon={ExternalLink} size={13} class="rin-shelf-title-icon" />
+              </a>
+            ) : (
+              item.title
+            )}
+          </h2>
+          <div class="rin-shelf-meta-pill">
+            <span class="rin-shelf-meta-cat">{site.t(CATEGORY_LABEL_KEY[item.category])}</span>
+            <span class={`rin-shelf-status is-${item.status}`}>
+              {site.t(STATUS_LABEL_KEY[item.status])}
+            </span>
           </div>
-        ) : null}
+        </div>
 
-        {progressLabel ? (
-          <div class="rin-shelf-progress">
-            {item.totalProgress > 0 ? (
-              <div class="rin-shelf-progress-track">
-                <div class="rin-shelf-progress-bar" style={`width:${pct}%`} />
+        {hasMetrics ? (
+          <div class="rin-shelf-metrics">
+            {rating > 0 ? (
+              <div
+                class="rin-shelf-stars"
+                aria-label={site.t("mediaShelf.ratingStars", { count: item.rating })}
+              >
+                <span class="rin-shelf-stars-filled" aria-hidden="true">
+                  {"★".repeat(rating)}
+                </span>
+                {rating < 5 ? (
+                  <span class="rin-shelf-stars-empty" aria-hidden="true">
+                    {"☆".repeat(5 - rating)}
+                  </span>
+                ) : null}
               </div>
             ) : null}
-            <span class="rin-shelf-progress-text">{progressLabel}</span>
+
+            {progressLabel ? (
+              <div class="rin-shelf-progress">
+                {item.totalProgress > 0 ? (
+                  <div class="rin-shelf-progress-track">
+                    <div class="rin-shelf-progress-bar" style={`width:${pct}%`} />
+                  </div>
+                ) : null}
+                <span class="rin-shelf-progress-text">{progressLabel}</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
         {item.note ? <p class="rin-shelf-note">{item.note}</p> : null}
-
-        {item.externalUrl ? (
-          <div class="rin-shelf-card-foot">
-            <a
-              href={item.externalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="rin-shelf-ext-link"
-            >
-              {site.t("mediaShelf.externalLinkLabel")}
-            </a>
-          </div>
-        ) : null}
       </div>
     </article>
   );

@@ -41,6 +41,19 @@ function statusLabel(st: ShelfStatus): string {
   }
 }
 
+function statusTone(st: ShelfStatus): "success" | "accent" | "warning" | "muted" {
+  switch (st) {
+    case "completed":
+      return "success";
+    case "watching":
+      return "accent";
+    case "dropped":
+      return "warning";
+    case "wishlist":
+      return "muted";
+  }
+}
+
 function formatProgress(item: MediaShelfItem): string {
   if (item.totalProgress > 0) {
     return t("mediaShelf.progressFmt", { progress: item.progress, total: item.totalProgress });
@@ -98,7 +111,7 @@ function coverInitial(title: string): string {
 
       <RinRow :gap="2" align="center" wrap>
         <RinBadge tone="muted">{{ categoryLabel(props.item.category) }}</RinBadge>
-        <RinBadge tone="info">{{ statusLabel(props.item.status) }}</RinBadge>
+        <RinBadge :tone="statusTone(props.item.status)">{{ statusLabel(props.item.status) }}</RinBadge>
         <span v-if="formatProgress(props.item)" class="shelf-admin-meta">
           {{ formatProgress(props.item) }}
         </span>

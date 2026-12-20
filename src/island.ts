@@ -95,51 +95,66 @@ function renderCard(item: MediaShelfItem, labels: MediaShelfIslandLabels): HTMLE
     fb.setAttribute("aria-hidden", "true");
     cover.appendChild(fb);
   }
-  const badges = el("div", "rin-shelf-cover-badges");
-  add(
-    badges,
-    el("span", "rin-shelf-badge", labels.categories[item.category] ?? item.category),
-    el("span", "rin-shelf-badge is-status", labels.statuses[item.status] ?? item.status),
-  );
-  cover.appendChild(badges);
 
   const body = el("div", "rin-shelf-body");
+  const head = el("div", "rin-shelf-head");
   const externalUrl = safeHttpUrl(item.externalUrl);
   const titleEl = el("h2", "rin-shelf-title");
-  if (externalUrl) titleEl.appendChild(extLink(externalUrl, item.title));
-  else titleEl.textContent = item.title;
-  body.appendChild(titleEl);
-
-  if (item.rating > 0) {
-    const c = Math.max(0, Math.min(5, Math.trunc(item.rating)));
-    const stars = el("div", "rin-shelf-stars", "★".repeat(c) + "☆".repeat(5 - c));
-    stars.setAttribute("aria-label", fmt(labels.ratingStarsTemplate, { count: item.rating }));
-    body.appendChild(stars);
+  if (externalUrl) {
+    const link = extLink(externalUrl, item.title, "rin-shelf-title-link");
+    const icon = el("span", "rin-shelf-title-icon", "↗");
+    icon.setAttribute("aria-hidden", "true");
+    link.appendChild(icon);
+    titleEl.appendChild(link);
+  } else {
+    titleEl.textContent = item.title;
   }
+  const metaPill = el("div", "rin-shelf-meta-pill");
+  add(
+    metaPill,
+    el("span", "rin-shelf-meta-cat", labels.categories[item.category] ?? item.category),
+    el("span", `rin-shelf-status is-${item.status}`, labels.statuses[item.status] ?? item.status),
+  );
+  add(head, titleEl, metaPill);
+  body.appendChild(head);
+
+  const rating = Math.max(0, Math.min(5, Math.trunc(item.rating)));
   const progressText =
     item.totalProgress > 0
       ? fmt(labels.progressFmtTemplate, { progress: item.progress, total: item.totalProgress })
       : item.progress > 0
         ? fmt(labels.progressOnlyTemplate, { progress: item.progress })
         : "";
-  if (progressText) {
-    const wrap = el("div", "rin-shelf-progress");
-    if (item.totalProgress > 0) {
-      const track = el("div", "rin-shelf-progress-track");
-      const bar = el("div", "rin-shelf-progress-bar");
-      bar.style.width = `${Math.min(100, Math.round((item.progress / item.totalProgress) * 100))}%`;
-      track.appendChild(bar);
-      wrap.appendChild(track);
+  if (rating > 0 || progressText) {
+    const metrics = el("div", "rin-shelf-metrics");
+    if (rating > 0) {
+      const stars = el("div", "rin-shelf-stars");
+      stars.setAttribute("aria-label", fmt(labels.ratingStarsTemplate, { count: item.rating }));
+      const filled = el("span", "rin-shelf-stars-filled", "★".repeat(rating));
+      filled.setAttribute("aria-hidden", "true");
+      stars.appendChild(filled);
+      if (rating < 5) {
+        const empty = el("span", "rin-shelf-stars-empty", "☆".repeat(5 - rating));
+        empty.setAttribute("aria-hidden", "true");
+        stars.appendChild(empty);
+      }
+      metrics.appendChild(stars);
     }
-    wrap.appendChild(el("span", "rin-shelf-progress-text", progressText));
-    body.appendChild(wrap);
+    if (progressText) {
+      const wrap = el("div", "rin-shelf-progress");
+      if (item.totalProgress > 0) {
+        const track = el("div", "rin-shelf-progress-track");
+        const bar = el("div", "rin-shelf-progress-bar");
+        bar.style.width = `${Math.min(100, Math.round((item.progress / item.totalProgress) * 100))}%`;
+        track.appendChild(bar);
+        wrap.appendChild(track);
+      }
+      wrap.appendChild(el("span", "rin-shelf-progress-text", progressText));
+      metrics.appendChild(wrap);
+    }
+    body.appendChild(metrics);
   }
   if (item.note) body.appendChild(el("p", "rin-shelf-note", item.note));
-  if (externalUrl) {
-    const foot = el("div", "rin-shelf-card-foot");
-    foot.appendChild(extLink(externalUrl, labels.externalLinkLabel, "rin-shelf-ext-link"));
-    body.appendChild(foot);
-  }
   add(article, cover, body);
   return article;
 }

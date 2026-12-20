@@ -438,8 +438,37 @@ describe("SSR /shelf page", () => {
     expect(html).toContain("data-shelf-page-link=\"2\"");
     const css = await Bun.file(new URL("../styles.less", import.meta.url)).text();
     expect(css).toContain("grid-template-columns: 1fr auto 1fr;");
-    expect(html).toContain("★★★★☆");
+    expect(css).toContain("grid-template-columns: repeat(2, minmax(0, 1fr));");
+    expect(css).not.toContain("rin-shelf-cover-badges");
+    expect(css).not.toContain("rin-shelf-card-foot");
+    expect(css).not.toContain("rin-shelf-ext-link");
+    expect(css).not.toMatch(/border-left|border-inline-start/);
+    expect(html).not.toContain("rin-shelf-cover-badges");
+    expect(html).not.toContain("rin-shelf-card-foot");
+    expect(html).not.toContain("rin-shelf-ext-link");
+    expect(html).toContain('class="rin-shelf-head"');
+    expect(html).toContain('class="rin-shelf-title-link"');
+    expect(html).toContain('class="rin-shelf-title-icon"');
+    expect(html).toContain('class="rin-shelf-meta-pill"');
+    expect(html).toContain('class="rin-shelf-status is-watching"');
+    expect(html).toContain('class="rin-shelf-metrics"');
+    expect(html).toContain('class="rin-shelf-stars-filled"');
+    expect(html).toContain("★★★★");
+    expect(html).toContain('class="rin-shelf-stars-empty"');
+    expect(html).toContain("☆");
     expect(html).toContain("rin-shelf-progress-bar");
+
+    const islandSource = await Bun.file(new URL("../island.ts", import.meta.url)).text();
+    expect(islandSource).not.toContain("rin-shelf-cover-badges");
+    expect(islandSource).not.toContain("rin-shelf-card-foot");
+    expect(islandSource).not.toContain("rin-shelf-ext-link");
+    expect(islandSource).toContain("rin-shelf-meta-pill");
+    expect(islandSource).toContain("rin-shelf-title-link");
+    expect(islandSource).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
+
+    const adminCardSource = await Bun.file(new URL("../admin/ShelfAdminCard.vue", import.meta.url)).text();
+    expect(adminCardSource).not.toContain('tone="info"');
+    expect(adminCardSource).toContain('statusTone(props.item.status)');
 
     expect(islandCalls.length).toBe(1);
     expect(islandCalls[0]!.name).toBe("media-shelf:shelf");
