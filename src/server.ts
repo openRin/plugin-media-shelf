@@ -4,6 +4,7 @@ import { syncBangumiCollections } from "./lib/bangumi-sync.ts";
 import { readMediaShelfConfig } from "./lib/shelf-store.ts";
 import {
   isShelfCategory,
+  MEDIA_SHELF_CACHE_SCOPE,
   MEDIA_SHELF_CRON_ID,
   MEDIA_SHELF_SYNC_TASK,
   type ShelfCategory,
@@ -64,13 +65,48 @@ export const mediaShelfServerPlugin = defineServerPlugin({
       qCtx.onDispose(() => {
         if (queueService === queue) queueService = undefined;
       });
+      type TaskJobHandleLike = {
+        isCancelled(): Promise<boolean>;
+        advance(
+          outcome: "completed" | "skipped" | "failed",
+          detail?: { error?: string; item?: string; cacheScope?: string | null },
+        ): Promise<void>;
+      };
+      type RegisterWithMeta = (
+        taskType: string,
+        handler: (
+          data: Record<string, unknown>,
+          taskCtx: Parameters<Parameters<QueueService["register"]>[1]>[1] & {
+            job?: TaskJobHandleLike;
+          },
+        ) => Promise<void>,
+        meta?: Record<string, unknown>,
+      ) => () => void | Promise<void>;
+
       qCtx.onDispose(
-        queue.register(MEDIA_SHELF_SYNC_TASK, async (data, taskCtx) => {
-          await ensureMediaShelfTables(taskCtx.db);
-          const username = typeof data.username === "string" ? data.username.trim() : undefined;
-          const syncTypes = parseSyncTypesFromTask(data.syncTypes);
-          await syncBangumiCollections(taskCtx.db, { username, syncTypes });
-        }),
+        (queue.register as unknown as RegisterWithMeta)(
+          MEDIA_SHELF_SYNC_TASK,
+          async (data, taskCtx) => {
+            const job = taskCtx.job;
+            if (job && (await job.isCancelled())) {
+              return;
+            }
+            await ensureMediaShelfTables(taskCtx.db);
+            const username = typeof data.username === "string" ? data.username.trim() : undefined;
+            const syncTypes = parseSyncTypesFromTask(data.syncTypes);
+            await syncBangumiCollections(taskCtx.db, { username, syncTypes });
+            if (job) {
+              await job.advance("completed", { cacheScope: MEDIA_SHELF_CACHE_SCOPE });
+            }
+          },
+          {
+            pluginId: "media-shelf",
+            title: "mediaShelf.taskSyncBangumi",
+            permission: "site:manage",
+            cacheScope: MEDIA_SHELF_CACHE_SCOPE,
+            retryable: true,
+          },
+        ),
       );
     });
 

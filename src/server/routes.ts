@@ -21,6 +21,7 @@ import {
   clampInt,
   isShelfCategory,
   isShelfStatus,
+  MEDIA_SHELF_CACHE_SCOPE,
   MEDIA_SHELF_SYNC_TASK,
   type MediaShelfConfigInput,
   MediaShelfConfigSchema,
@@ -174,18 +175,66 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
 
     const queue = deps.getQueue?.();
     if (queue) {
-      const mode = await queue.enqueue(
-        (c.env ?? {}) as unknown as Record<string, unknown>,
-        c.executionCtx,
-        {
-          type: MEDIA_SHELF_SYNC_TASK,
-          data: {
-            username: config.bangumiUsername,
-            syncTypes: [...config.syncTypes],
-          },
+      type TaskCapableQueue = QueueService & {
+        startJob?: (
+          spec: Record<string, unknown>,
+        ) => Promise<{ id: string; generation: number } | null>;
+        cancelJob?: (jobId: string) => Promise<unknown>;
+        enqueue(
+          env: Record<string, unknown>,
+          execCtx: unknown,
+          task: { type: string; data: Record<string, unknown> },
+          options?: { jobId?: string; generation?: number; managed?: boolean },
+        ): Promise<"queue" | "async">;
+      };
+      const taskQueue = queue as TaskCapableQueue;
+      const job =
+        typeof taskQueue.startJob === "function"
+          ? await taskQueue
+              .startJob({
+                type: MEDIA_SHELF_SYNC_TASK,
+                pluginId: "media-shelf",
+                title: "mediaShelf.taskSyncBangumi",
+                permission: "site:manage",
+                createdBy: c.get("user")?.id ?? null,
+                dedupeKey: "media-shelf:sync-bangumi",
+                total: 1,
+                status: "queued",
+                cacheScope: MEDIA_SHELF_CACHE_SCOPE,
+                supersedeActive: true,
+              })
+              .catch((err) => {
+                console.warn("[media-shelf] Failed to start background job:", err);
+                return null;
+              })
+          : null;
+      const taskPayload = {
+        type: MEDIA_SHELF_SYNC_TASK,
+        data: {
+          username: config.bangumiUsername,
+          syncTypes: [...config.syncTypes],
         },
-      );
-      return c.json({ queued: true, mode, username: config.bangumiUsername });
+      };
+      try {
+        const mode = job
+          ? await taskQueue.enqueue(
+              (c.env ?? {}) as unknown as Record<string, unknown>,
+              c.executionCtx,
+              taskPayload,
+              { jobId: job.id, generation: job.generation, managed: true },
+            )
+          : await queue.enqueue(
+              (c.env ?? {}) as unknown as Record<string, unknown>,
+              c.executionCtx,
+              taskPayload,
+            );
+        return c.json({ queued: true, mode, username: config.bangumiUsername });
+      } catch (err) {
+        if (job && typeof taskQueue.cancelJob === "function") {
+          await taskQueue.cancelJob(job.id).catch(() => {});
+        }
+        throw err;
+      }
     }
 
     const result = await syncBangumiCollections(db, {

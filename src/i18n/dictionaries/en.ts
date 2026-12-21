@@ -72,5 +72,6 @@ export const mediaShelfDict = {
     cancel: "Cancel",
     edit: "Edit",
     totalCount: "{{count}} items",
+    taskSyncBangumi: "Sync Bangumi collections",
   },
 } as const;

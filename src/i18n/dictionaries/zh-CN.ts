@@ -71,5 +71,6 @@ export const mediaShelfDict = {
     cancel: "取消",
     edit: "编辑",
     totalCount: "共 {{count}} 项",
+    taskSyncBangumi: "同步 Bangumi 收藏",
   },
 } as const;
