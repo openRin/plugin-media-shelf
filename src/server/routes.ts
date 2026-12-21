@@ -4,7 +4,6 @@ import { prepareCacheEpochBumpStatement } from "@openrin/core";
 import type { QueueService } from "@openrin/plugin-kernel/server";
 import type { ServerEnv } from "@openrin/server";
 import { requirePermission } from "@openrin/server/auth";
-import { setCacheScope } from "@openrin/server/cache-scope";
 import { localizedErrorPayload, validateJson } from "@openrin/server/errors";
 import { syncBangumiCollections } from "../lib/bangumi-sync.ts";
 import {
@@ -98,7 +97,6 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       const input = c.req.valid<CreateShelfItemInput>("json");
       const item = await createManualShelfItem(db, input);
       await bumpCacheEpochSafe(db);
-      setCacheScope(c, "plugin:media-shelf");
       return c.json(item, 201);
     },
   );
@@ -122,7 +120,6 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
         return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
       }
       await bumpCacheEpochSafe(db);
-      setCacheScope(c, "plugin:media-shelf");
       return c.json(updated);
     },
   );
@@ -142,7 +139,6 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
     }
     await bumpCacheEpochSafe(db);
-    setCacheScope(c, "plugin:media-shelf");
     return c.json({ ok: true, id });
   });
 
@@ -157,7 +153,6 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
     async (c) => {
       const input = c.req.valid<MediaShelfConfigInput>("json");
       const saved = await writeMediaShelfConfig(c.get("rawDb"), input);
-      setCacheScope(c, "plugin:media-shelf");
       return c.json(saved);
     },
   );
@@ -242,7 +237,6 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       syncTypes: config.syncTypes,
       fetchImpl: deps.fetchImpl,
     });
-    setCacheScope(c, "plugin:media-shelf");
     return c.json({
       queued: false,
       mode: "inline",

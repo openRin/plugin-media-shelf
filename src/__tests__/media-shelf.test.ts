@@ -638,7 +638,6 @@ describe("Public API, cache scopes & manifest", () => {
       {} as never,
     );
     expect(createRes.status).toBe(201);
-    expect(createRes.headers.get("X-Rin-Cache-Scope")).toBe("plugin:media-shelf");
 
     const manifest = (await import("../../rin.plugin.json")) as {
       default: {
