@@ -110,7 +110,7 @@ function coverInitial(title: string): string {
       </div>
 
       <RinRow :gap="2" align="center" wrap>
-        <RinBadge tone="muted">{{ categoryLabel(props.item.category) }}</RinBadge>
+        <span class="shelf-admin-meta">{{ categoryLabel(props.item.category) }}</span>
         <RinBadge :tone="statusTone(props.item.status)">{{ statusLabel(props.item.status) }}</RinBadge>
         <span v-if="formatProgress(props.item)" class="shelf-admin-meta">
           {{ formatProgress(props.item) }}
