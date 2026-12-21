@@ -1,6 +1,7 @@
 import * as v from "@openrin/contracts/validate";
 
 export const MEDIA_SHELF_SETTING_KEY = "mediaShelf.config";
+export const MEDIA_SHELF_CACHE_SCOPE = "plugin:media-shelf";
 export const MEDIA_SHELF_SYNC_TASK = "media-shelf:sync-bangumi";
 export const MEDIA_SHELF_CRON_ID = "media-shelf:bangumi-sync";
 

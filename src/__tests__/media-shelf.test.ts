@@ -1,9 +1,11 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import type { RinD1Database, RinD1PreparedStatement, RinD1Result } from "@openrin/contracts";
+import { Router } from "@openrin/contracts/router";
 import * as v from "@openrin/contracts/validate";
 import { renderNode, type SsrNode } from "@openrin/jsx";
 import type { SsrPageDefinition, SsrRegistryService } from "@openrin/plugin-kernel/ssr";
+import type { ServerEnv } from "@openrin/server";
 import type { McpToolContext } from "@openrin/server/mcp-helpers";
 import {
   BANGUMI_MAX_ITEMS_PER_CATEGORY,
@@ -18,9 +20,10 @@ import {
   deleteShelfItemById,
   listShelfItems,
   updateShelfItemById,
+  writeMediaShelfConfig,
 } from "../lib/shelf-store.ts";
 import { CreateShelfItemSchema, sanitizeHttpUrl } from "../lib/types.ts";
-import { MEDIA_SHELF_MIGRATIONS } from "../migrations.ts";
+import { ensureMediaShelfTables, MEDIA_SHELF_MIGRATIONS } from "../migrations.ts";
 import { MEDIA_SHELF_MCP_TOOLS } from "../server/mcp-tools.ts";
 import { createMediaShelfPublicRoutes } from "../server/public-routes.ts";
 import { createMediaShelfRoutes } from "../server/routes.ts";
@@ -781,5 +784,125 @@ describe("media-shelf security regressions", () => {
       /exceeded/,
     );
     expect(bigCancelled).toBe(true);
+  });
+
+  it("registers unified task metadata, creates managed job on sync-bangumi, and honors cancellation", async () => {
+    const { mediaShelfServerPlugin } = await import("../server.ts");
+    const { d1: db, sqlite } = createSqliteD1();
+    await ensureMediaShelfTables(db);
+    await writeMediaShelfConfig(db, {
+      bangumiUsername: "rinuser",
+      syncTypes: ["anime"],
+      autoSync: false,
+      pageTitle: "",
+    });
+
+    let registeredMeta: Record<string, unknown> | undefined;
+    let registeredHandler:
+      | ((data: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<void>)
+      | undefined;
+    const startJobSpecs: Record<string, unknown>[] = [];
+    const enqueueCalls: Array<{ task: unknown; options?: unknown }> = [];
+
+    const mockQueue = {
+      register: (
+        _type: string,
+        handler: (data: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<void>,
+        meta?: Record<string, unknown>,
+      ) => {
+        registeredHandler = handler;
+        registeredMeta = meta;
+        return () => {};
+      },
+      enqueue: async (
+        _env: Record<string, unknown>,
+        _execCtx: unknown,
+        task: unknown,
+        options?: unknown,
+      ) => {
+        enqueueCalls.push({ task, options });
+        return "queue" as const;
+      },
+      enqueueBatch: async () => "queue" as const,
+      startJob: async (spec: Record<string, unknown>) => {
+        startJobSpecs.push(spec);
+        return { id: "ms-job-1", generation: 1 };
+      },
+    };
+
+    mediaShelfServerPlugin.apply(
+      {
+        require: (name: string) => {
+          if (name === "router") return { lazy: () => () => {} };
+          return undefined;
+        },
+        service: (name: string) => (name === "queue" ? mockQueue : undefined),
+        inject: (deps: readonly string[], fn: (sub: unknown) => void) => {
+          if (deps.includes("queue")) {
+            fn({
+              require: () => mockQueue,
+              onDispose: () => {},
+            });
+          }
+        },
+        on: () => {},
+        onDispose: () => {},
+      } as never,
+      {},
+    );
+
+    expect(registeredMeta).toEqual({
+      pluginId: "media-shelf",
+      title: "mediaShelf.taskSyncBangumi",
+      permission: "site:manage",
+      cacheScope: "plugin:media-shelf",
+      retryable: true,
+    });
+
+    // Cancelled job exits before syncing Bangumi
+    const advances: unknown[] = [];
+    await registeredHandler!(
+      { username: "rinuser", syncTypes: ["anime"] },
+      {
+        db,
+        env: {},
+        attempts: 1,
+        isFinalAttempt: true,
+        job: {
+          isCancelled: async () => true,
+          advance: async (outcome: string, detail?: unknown) => {
+            advances.push({ outcome, detail });
+          },
+        },
+      },
+    );
+    expect(advances).toHaveLength(0);
+
+    // POST /sync-bangumi starts a managed job and passes jobId/generation to queue.enqueue
+    const app = new Router<ServerEnv>();
+    app.use("*", async (c, next) => {
+      c.set("rawDb", db as unknown as D1Database);
+      c.set("user", { id: 3, role: "admin" } as never);
+      await next();
+    });
+    app.route("/", createMediaShelfRoutes({ getQueue: () => mockQueue as never }));
+
+    const res = await app.fetch(new Request("http://localhost/sync-bangumi", { method: "POST" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ queued: true, mode: "queue", username: "rinuser" });
+    expect(startJobSpecs[0]).toMatchObject({
+      type: "media-shelf:sync-bangumi",
+      pluginId: "media-shelf",
+      dedupeKey: "media-shelf:sync-bangumi",
+      total: 1,
+      cacheScope: "plugin:media-shelf",
+      createdBy: 3,
+    });
+    expect(enqueueCalls[0]?.options).toEqual({
+      jobId: "ms-job-1",
+      generation: 1,
+      managed: true,
+    });
+    sqlite.close();
   });
 });
