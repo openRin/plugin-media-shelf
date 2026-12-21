@@ -81,7 +81,9 @@ function onStatusSelect(val: string): void {
       <RinRow :gap="2" align="center" wrap class="shelf-admin-filters">
         <RinInput
           :model-value="searchQuery"
+          type="search"
           :placeholder="t('mediaShelf.searchPlaceholder')"
+          :aria-label="t('mediaShelf.searchPlaceholder')"
           class="shelf-admin-search"
           @update:model-value="onSearchInput(String($event))"
         />
