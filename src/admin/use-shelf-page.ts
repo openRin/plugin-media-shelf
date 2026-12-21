@@ -3,8 +3,8 @@ import { toast } from "@openrin/ui";
 import { onMounted, reactive, ref } from "vue";
 import {
   DEFAULT_MEDIA_SHELF_CONFIG,
-  SHELF_ADMIN_PAGE_SIZE,
   type MediaShelfItem,
+  SHELF_ADMIN_PAGE_SIZE,
   type ShelfCategory,
   type ShelfStatus,
 } from "../lib/types.ts";

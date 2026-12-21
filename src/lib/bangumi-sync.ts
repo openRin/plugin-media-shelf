@@ -8,11 +8,11 @@ import {
 import {
   clampInt,
   isValidBangumiUsername,
-  sanitizeHttpUrl,
   SHELF_MAX_NOTE_LENGTH,
   SHELF_MAX_TITLE_LENGTH,
   type ShelfCategory,
   type ShelfStatus,
+  sanitizeHttpUrl,
 } from "./types.ts";
 
 export const BANGUMI_USER_AGENT =
@@ -108,11 +108,12 @@ export function mapBangumiCollectionItem(
   );
   const externalUrl = sanitizeHttpUrl(`https://bgm.tv/subject/${subjectId}`);
 
-  const rawProgress = category === "book" ? (item.vol_status || item.ep_status || 0) : (item.ep_status || 0);
+  const rawProgress =
+    category === "book" ? item.vol_status || item.ep_status || 0 : item.ep_status || 0;
   const rawTotal =
     category === "book"
-      ? (subject.volumes || subject.eps || 0)
-      : (subject.total_episodes || subject.eps || 0);
+      ? subject.volumes || subject.eps || 0
+      : subject.total_episodes || subject.eps || 0;
 
   const note =
     typeof item.comment === "string" ? item.comment.trim().slice(0, SHELF_MAX_NOTE_LENGTH) : "";
@@ -206,7 +207,12 @@ export async function syncBangumiCollections(
   const username = (options?.username ?? config.bangumiUsername).trim();
   const categories = options?.syncTypes ?? config.syncTypes;
   if (!username || !isValidBangumiUsername(username)) {
-    return { username, categories, synced: 0, errors: ["Bangumi username is not configured or invalid"] };
+    return {
+      username,
+      categories,
+      synced: 0,
+      errors: ["Bangumi username is not configured or invalid"],
+    };
   }
   if (categories.length === 0) {
     return { username, categories, synced: 0, errors: [] };

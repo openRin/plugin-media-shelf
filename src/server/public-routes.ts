@@ -66,7 +66,9 @@ async function queryPublicShelfItems(
         )
         .bind(...args, params.pageSize, offset),
       db.prepare(`SELECT COUNT(*) AS total FROM media_shelf_items ${whereSql}`).bind(...args),
-      db.prepare("SELECT category AS key, COUNT(*) AS total FROM media_shelf_items GROUP BY category"),
+      db.prepare(
+        "SELECT category AS key, COUNT(*) AS total FROM media_shelf_items GROUP BY category",
+      ),
       db.prepare("SELECT status AS key, COUNT(*) AS total FROM media_shelf_items GROUP BY status"),
     ]);
 

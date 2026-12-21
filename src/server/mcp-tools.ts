@@ -13,13 +13,17 @@ import { SHELF_CATEGORIES, SHELF_STATUSES } from "../lib/types.ts";
 export const MEDIA_SHELF_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "list_shelf_items",
-    description: "List media shelf items (anime, books, movies, games) with optional filters and pagination.",
+    description:
+      "List media shelf items (anime, books, movies, games) with optional filters and pagination.",
     inputSchema: {
       type: "object",
       properties: {
         category: { type: "string", enum: [...SHELF_CATEGORIES] },
         status: { type: "string", enum: [...SHELF_STATUSES] },
-        q: { type: "string", description: "Optional search keyword matching title, original title, or note." },
+        q: {
+          type: "string",
+          description: "Optional search keyword matching title, original title, or note.",
+        },
         ...paginationProps(100),
       },
     },
@@ -53,7 +57,11 @@ export const MEDIA_SHELF_MCP_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "integer", minimum: 1, description: "Existing item ID to update. Omit to create a new item." },
+        id: {
+          type: "integer",
+          minimum: 1,
+          description: "Existing item ID to update. Omit to create a new item.",
+        },
         category: { type: "string", enum: [...SHELF_CATEGORIES] },
         status: { type: "string", enum: [...SHELF_STATUSES] },
         title: { type: "string" },
@@ -71,7 +79,15 @@ export const MEDIA_SHELF_MCP_TOOLS: readonly McpToolDefinition[] = [
     execute: mcpApiExec(true, (a) => {
       const id = num(a.id);
       const body: Record<string, unknown> = {};
-      for (const key of ["category", "status", "title", "originalTitle", "coverUrl", "externalUrl", "note"] as const) {
+      for (const key of [
+        "category",
+        "status",
+        "title",
+        "originalTitle",
+        "coverUrl",
+        "externalUrl",
+        "note",
+      ] as const) {
         const val = str(a[key]);
         if (val !== undefined) body[key] = val;
       }

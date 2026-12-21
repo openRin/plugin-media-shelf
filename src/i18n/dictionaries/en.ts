@@ -48,7 +48,8 @@ export const mediaShelfDict = {
     notePlaceholder: "Optional review or comment",
     bangumiUsernameLabel: "Bangumi username",
     bangumiUsernamePlaceholder: "Your public bgm.tv username",
-    bangumiUsernameHint: "Public collections are fetched from api.bgm.tv (up to 60 items per category).",
+    bangumiUsernameHint:
+      "Public collections are fetched from api.bgm.tv (up to 60 items per category).",
     syncTypesLabel: "Categories to sync",
     autoSyncLabel: "Enable automatic scheduled sync",
     pageTitleSettingLabel: "Public page title",

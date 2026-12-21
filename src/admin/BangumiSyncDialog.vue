@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { useAdminI18n } from "@openrin/admin-runtime";
-import {
-  RinButton,
-  RinCheckbox,
-  RinColumn,
-  RinDialog,
-  RinInput,
-  RinRow,
-} from "@openrin/ui";
+import { RinButton, RinCheckbox, RinColumn, RinDialog, RinInput, RinRow } from "@openrin/ui";
 import { RefreshCw, Save } from "lucide-vue-next";
 import { computed } from "vue";
 import type { MediaShelfConfig, ShelfCategory } from "../lib/types.ts";

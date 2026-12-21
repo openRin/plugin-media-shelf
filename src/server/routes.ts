@@ -16,17 +16,17 @@ import {
   writeMediaShelfConfig,
 } from "../lib/shelf-store.ts";
 import {
-  clampInt,
+  type CreateShelfItemInput,
   CreateShelfItemSchema,
+  clampInt,
   isShelfCategory,
   isShelfStatus,
   MEDIA_SHELF_SYNC_TASK,
+  type MediaShelfConfigInput,
   MediaShelfConfigSchema,
   SHELF_ADMIN_PAGE_SIZE,
-  UpdateShelfItemSchema,
-  type CreateShelfItemInput,
-  type MediaShelfConfigInput,
   type UpdateShelfItemInput,
+  UpdateShelfItemSchema,
 } from "../lib/types.ts";
 import { ensureMediaShelfTables } from "../migrations.ts";
 import { registerMediaShelfServerErrors } from "./errors.ts";
@@ -108,7 +108,10 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
     async (c) => {
       const id = parsePositiveId(c.req.param("id"));
       if (!id) {
-        return c.json(await localizedErrorPayload(c, "VALIDATION_ERROR", "mediaShelf.invalidId"), 400);
+        return c.json(
+          await localizedErrorPayload(c, "VALIDATION_ERROR", "mediaShelf.invalidId"),
+          400,
+        );
       }
       const db = c.get("rawDb");
       await ensureMediaShelfTables(db);
@@ -126,7 +129,10 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
   app.delete("/items/:id", async (c) => {
     const id = parsePositiveId(c.req.param("id"));
     if (!id) {
-      return c.json(await localizedErrorPayload(c, "VALIDATION_ERROR", "mediaShelf.invalidId"), 400);
+      return c.json(
+        await localizedErrorPayload(c, "VALIDATION_ERROR", "mediaShelf.invalidId"),
+        400,
+      );
     }
     const db = c.get("rawDb");
     await ensureMediaShelfTables(db);
