@@ -28,7 +28,13 @@ function clampRating(rating: number): number {
   return Math.max(0, Math.min(5, Math.trunc(rating)));
 }
 
-export function ShelfPosterCard({ item, site }: { item: MediaShelfItem; site: ThemeSiteViewModel }) {
+export function ShelfPosterCard({
+  item,
+  site,
+}: {
+  item: MediaShelfItem;
+  site: ThemeSiteViewModel;
+}) {
   const rating = clampRating(item.rating);
   const pct =
     item.totalProgress > 0
@@ -93,6 +99,7 @@ export function ShelfPosterCard({ item, site }: { item: MediaShelfItem; site: Th
             {rating > 0 ? (
               <div
                 class="rin-shelf-stars"
+                role="img"
                 aria-label={site.t("mediaShelf.ratingStars", { count: item.rating })}
               >
                 <span class="rin-shelf-stars-filled" aria-hidden="true">

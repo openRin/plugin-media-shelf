@@ -1,15 +1,15 @@
 import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
 import { buildShelfFilterWhere, mapShelfRow, type RawMediaShelfRow } from "./shelf-query.ts";
 import {
-  clampInt,
   type CreateShelfItemInput,
+  clampInt,
   type MediaShelfItem,
-  sanitizeHttpUrl,
   SHELF_MAX_NOTE_LENGTH,
   SHELF_MAX_TITLE_LENGTH,
   type ShelfCategory,
   type ShelfSource,
   type ShelfStatus,
+  sanitizeHttpUrl,
   type UpdateShelfItemInput,
 } from "./types.ts";
 
@@ -158,8 +158,7 @@ export async function updateShelfItemById(
     input.totalProgress !== undefined
       ? clampInt(input.totalProgress, 0, 100_000, 0)
       : existing.totalProgress;
-  const nextRating =
-    input.rating !== undefined ? clampInt(input.rating, 0, 5, 0) : existing.rating;
+  const nextRating = input.rating !== undefined ? clampInt(input.rating, 0, 5, 0) : existing.rating;
   const nextNote =
     input.note !== undefined ? input.note.trim().slice(0, SHELF_MAX_NOTE_LENGTH) : existing.note;
 

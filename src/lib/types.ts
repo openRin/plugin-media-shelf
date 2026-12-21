@@ -104,12 +104,7 @@ const HttpUrlSchema = v.pipe(
   v.check(isSafeHttpUrl, "URL must use http:// or https://"),
 );
 
-const NonNegativeIntSchema = v.pipe(
-  v.number(),
-  v.integer(),
-  v.minValue(0),
-  v.maxValue(100_000),
-);
+const NonNegativeIntSchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(100_000));
 
 const RatingSchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(5));
 
@@ -165,7 +160,8 @@ export function normalizeMediaShelfConfig(raw: unknown): MediaShelfConfig {
     return DEFAULT_MEDIA_SHELF_CONFIG;
   }
   const record = raw as Record<string, unknown>;
-  const rawUsername = typeof record.bangumiUsername === "string" ? record.bangumiUsername.trim() : "";
+  const rawUsername =
+    typeof record.bangumiUsername === "string" ? record.bangumiUsername.trim() : "";
   const bangumiUsername = isValidBangumiUsername(rawUsername)
     ? rawUsername.slice(0, SHELF_MAX_USERNAME_LENGTH)
     : "";
@@ -176,7 +172,8 @@ export function normalizeMediaShelfConfig(raw: unknown): MediaShelfConfig {
       if (isShelfCategory(item)) seenTypes.add(item);
     }
   }
-  const syncTypes = seenTypes.size > 0 ? Array.from(seenTypes) : [...DEFAULT_MEDIA_SHELF_CONFIG.syncTypes];
+  const syncTypes =
+    seenTypes.size > 0 ? Array.from(seenTypes) : [...DEFAULT_MEDIA_SHELF_CONFIG.syncTypes];
 
   const pageTitle =
     typeof record.pageTitle === "string"

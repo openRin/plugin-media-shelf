@@ -103,7 +103,9 @@ describe("media-shelf migrations & CRUD", () => {
       sqlite.exec(mig.sql);
     }
     const indexes = sqlite
-      .prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='media_shelf_items'")
+      .prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='media_shelf_items'",
+      )
       .all() as Array<{ name: string; sql: string }>;
     const names = indexes.map((i) => i.name);
     expect(names).toContain("media_shelf_items_source_uidx");
@@ -161,7 +163,12 @@ describe("media-shelf migrations & CRUD", () => {
     const allPage2 = await listShelfItems(d1, { limit: 2, offset: 2 });
     expect(allPage2.items.map((i) => i.title)).toEqual(["Frieren: Beyond Journey's End"]);
 
-    const filtered = await listShelfItems(d1, { category: "anime", status: "watching", limit: 10, offset: 0 });
+    const filtered = await listShelfItems(d1, {
+      category: "anime",
+      status: "watching",
+      limit: 10,
+      offset: 0,
+    });
     expect(filtered.total).toBe(1);
     expect(filtered.items[0]?.id).toBe(a.id);
 
@@ -325,16 +332,19 @@ describe("SSR /shelf page", () => {
       );
     }
 
-    let registeredPage: (SsrPageDefinition<ShelfPageData> & {
-      pluginId?: string;
-      mirrorPaths?: (ctx: {
-        db: RinD1Database;
-        locales: readonly string[];
-        defaultLocale: string;
-      }) => Promise<string[]>;
-    }) | null = null;
+    let registeredPage:
+      | (SsrPageDefinition<ShelfPageData> & {
+          pluginId?: string;
+          mirrorPaths?: (ctx: {
+            db: RinD1Database;
+            locales: readonly string[];
+            defaultLocale: string;
+          }) => Promise<string[]>;
+        })
+      | null = null;
     let navCount = 0;
-    const islandCalls: Array<{ name: string; hydrate?: string; props: Record<string, unknown> }> = [];
+    const islandCalls: Array<{ name: string; hydrate?: string; props: Record<string, unknown> }> =
+      [];
 
     const fakeSsr: SsrRegistryService = {
       addPage<TData>(def: SsrPageDefinition<TData>) {
@@ -389,7 +399,13 @@ describe("SSR /shelf page", () => {
     expect(loaded!.data.items[0]?.title).toBe("Shelf Item 26");
 
     const page2Loaded = await registeredPage!.load(
-      { path: "/shelf/page/2", url: new URL("https://example.com/shelf/page/2"), db: d1, site: {}, preloadedSite: {} },
+      {
+        path: "/shelf/page/2",
+        url: new URL("https://example.com/shelf/page/2"),
+        db: d1,
+        site: {},
+        preloadedSite: {},
+      },
       { page: "2" },
     );
     expect(page2Loaded!.data.page).toBe(2);
@@ -397,7 +413,13 @@ describe("SSR /shelf page", () => {
     expect(page2Loaded!.data.items.map((i) => i.title)).toEqual(["Shelf Item 2", "Shelf Item 1"]);
 
     const allLoaded = await registeredPage!.load(
-      { path: "/shelf", url: new URL("https://example.com/shelf?page=1"), db: d1, site: {}, preloadedSite: {} },
+      {
+        path: "/shelf",
+        url: new URL("https://example.com/shelf?page=1"),
+        db: d1,
+        site: {},
+        preloadedSite: {},
+      },
       {},
     );
 
@@ -436,7 +458,7 @@ describe("SSR /shelf page", () => {
     expect(html).toContain('class="rin-shelf-pagination-bar"');
     expect(html).toContain("rin-shelf-page-info");
     expect(html).toContain("rin-shelf-page-next");
-    expect(html).toContain("data-shelf-page-link=\"2\"");
+    expect(html).toContain('data-shelf-page-link="2"');
     const css = await Bun.file(new URL("../styles.less", import.meta.url)).text();
     expect(css).toContain("grid-template-columns: 1fr auto 1fr;");
     expect(css).toContain("grid-template-columns: repeat(2, minmax(0, 1fr));");
@@ -467,9 +489,11 @@ describe("SSR /shelf page", () => {
     expect(islandSource).toContain("rin-shelf-title-link");
     expect(islandSource).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
 
-    const adminCardSource = await Bun.file(new URL("../admin/ShelfAdminCard.vue", import.meta.url)).text();
+    const adminCardSource = await Bun.file(
+      new URL("../admin/ShelfAdminCard.vue", import.meta.url),
+    ).text();
     expect(adminCardSource).not.toContain('tone="info"');
-    expect(adminCardSource).toContain('statusTone(props.item.status)');
+    expect(adminCardSource).toContain("statusTone(props.item.status)");
 
     expect(islandCalls.length).toBe(1);
     expect(islandCalls[0]!.name).toBe("media-shelf:shelf");
@@ -478,10 +502,12 @@ describe("SSR /shelf page", () => {
     expect(islandCalls[0]!.props.basePath).toBe("/shelf");
     expect(islandCalls[0]!.props.labels).toBeTruthy();
 
-    expect(buildShelfHref({ page: 2, locale: "zh-CN", defaultLocale: "en" })).toBe("/zh-cn/shelf/page/2");
-    expect(buildShelfHref({ category: "anime", page: 2, locale: "zh-CN", defaultLocale: "en" })).toBe(
-      "/zh-cn/shelf?category=anime&page=2",
+    expect(buildShelfHref({ page: 2, locale: "zh-CN", defaultLocale: "en" })).toBe(
+      "/zh-cn/shelf/page/2",
     );
+    expect(
+      buildShelfHref({ category: "anime", page: 2, locale: "zh-CN", defaultLocale: "en" }),
+    ).toBe("/zh-cn/shelf?category=anime&page=2");
   });
 
   it("computes localized mirrorPaths capped at 20 pages", async () => {
@@ -511,9 +537,21 @@ describe("SSR /shelf page", () => {
 describe("Public API, cache scopes & manifest", () => {
   it("serves GET /v1/media-shelf/items with filtering, pagination, counts, and cache headers", async () => {
     const { d1 } = createSqliteD1();
-    await createManualShelfItem(d1, { category: "anime", status: "watching", title: "A1" }, "2026-01-01T00:00:00.000Z");
-    await createManualShelfItem(d1, { category: "anime", status: "completed", title: "A2" }, "2026-01-02T00:00:00.000Z");
-    await createManualShelfItem(d1, { category: "book", status: "watching", title: "B1" }, "2026-01-03T00:00:00.000Z");
+    await createManualShelfItem(
+      d1,
+      { category: "anime", status: "watching", title: "A1" },
+      "2026-01-01T00:00:00.000Z",
+    );
+    await createManualShelfItem(
+      d1,
+      { category: "anime", status: "completed", title: "A2" },
+      "2026-01-02T00:00:00.000Z",
+    );
+    await createManualShelfItem(
+      d1,
+      { category: "book", status: "watching", title: "B1" },
+      "2026-01-03T00:00:00.000Z",
+    );
 
     const { Router } = await import("@openrin/contracts/router");
     const outer = new Router();
@@ -524,7 +562,9 @@ describe("Public API, cache scopes & manifest", () => {
     outer.route("/v1/media-shelf", createMediaShelfPublicRoutes());
 
     const res = await outer.fetch(
-      new Request("https://example.com/v1/media-shelf/items?category=anime&status=all&page=1&pageSize=120"),
+      new Request(
+        "https://example.com/v1/media-shelf/items?category=anime&status=all&page=1&pageSize=120",
+      ),
       { DB: d1 } as never,
       {} as never,
     );
@@ -554,7 +594,11 @@ describe("Public API, cache scopes & manifest", () => {
       { DB: d1 } as never,
       {} as never,
     );
-    const pagedBody = (await pagedRes.json()) as { items: Array<{ title: string }>; total: number; page: number };
+    const pagedBody = (await pagedRes.json()) as {
+      items: Array<{ title: string }>;
+      total: number;
+      page: number;
+    };
     expect(pagedBody.total).toBe(3);
     expect(pagedBody.page).toBe(2);
     expect(pagedBody.items.map((i) => i.title)).toEqual(["A1"]);
@@ -566,14 +610,17 @@ describe("Public API, cache scopes & manifest", () => {
     const outer = new Router();
     outer.use("*", async (c, next) => {
       c.set("rawDb" as never, d1 as never);
-      c.set("user" as never, {
-        id: 1,
-        username: "admin",
-        displayName: "Admin",
-        role: "admin",
-        avatarUrl: null,
-        email: "admin@example.com",
-      } as never);
+      c.set(
+        "user" as never,
+        {
+          id: 1,
+          username: "admin",
+          displayName: "Admin",
+          role: "admin",
+          avatarUrl: null,
+          email: "admin@example.com",
+        } as never,
+      );
       await next();
     });
     outer.route("/v1/admin/media-shelf", createMediaShelfRoutes());

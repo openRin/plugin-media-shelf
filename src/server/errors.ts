@@ -40,8 +40,14 @@ const MEDIA_SHELF_ERRORS_JA = {
   "mediaShelf.syncFailed": "Bangumi 同期に失敗しました",
 } as const;
 
-type _AssertZhCn = AssertExactFlatKeys<typeof MEDIA_SHELF_ERRORS_EN, typeof MEDIA_SHELF_ERRORS_ZH_CN>;
-type _AssertZhTw = AssertExactFlatKeys<typeof MEDIA_SHELF_ERRORS_EN, typeof MEDIA_SHELF_ERRORS_ZH_TW>;
+type _AssertZhCn = AssertExactFlatKeys<
+  typeof MEDIA_SHELF_ERRORS_EN,
+  typeof MEDIA_SHELF_ERRORS_ZH_CN
+>;
+type _AssertZhTw = AssertExactFlatKeys<
+  typeof MEDIA_SHELF_ERRORS_EN,
+  typeof MEDIA_SHELF_ERRORS_ZH_TW
+>;
 type _AssertJa = AssertExactFlatKeys<typeof MEDIA_SHELF_ERRORS_EN, typeof MEDIA_SHELF_ERRORS_JA>;
 export type _MediaShelfErrorParity = [_AssertZhCn, _AssertZhTw, _AssertJa];
 

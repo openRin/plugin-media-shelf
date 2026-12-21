@@ -65,7 +65,11 @@ function buildHref(basePath: string, st: Pick<ShelfState, "category" | "status" 
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
   const n = document.createElement(tag);
   if (className) n.className = className;
   if (text !== undefined) n.textContent = text;
@@ -88,10 +92,20 @@ function renderCard(item: MediaShelfItem, labels: MediaShelfIslandLabels): HTMLE
   const coverUrl = safeHttpUrl(item.coverUrl);
   if (coverUrl) {
     const img = el("img");
-    Object.assign(img, { src: coverUrl, alt: item.title, loading: "lazy", decoding: "async", referrerPolicy: "no-referrer" });
+    Object.assign(img, {
+      src: coverUrl,
+      alt: item.title,
+      loading: "lazy",
+      decoding: "async",
+      referrerPolicy: "no-referrer",
+    });
     cover.appendChild(img);
   } else {
-    const fb = el("span", "rin-shelf-cover-fallback", item.title.trim() ? Array.from(item.title.trim())[0]!.toUpperCase() : "·");
+    const fb = el(
+      "span",
+      "rin-shelf-cover-fallback",
+      item.title.trim() ? Array.from(item.title.trim())[0]!.toUpperCase() : "·",
+    );
     fb.setAttribute("aria-hidden", "true");
     cover.appendChild(fb);
   }
@@ -167,16 +181,30 @@ function syncPills(container: HTMLElement, basePath: string, st: ShelfState): vo
       a.classList.toggle("is-active", active);
       if (active) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
-      a.href = buildHref(basePath, { category: isCat ? val : st.category, status: isCat ? st.status : val, page: 1 });
+      a.href = buildHref(basePath, {
+        category: isCat ? val : st.category,
+        status: isCat ? st.status : val,
+        page: 1,
+      });
     }
   };
   apply("[data-shelf-category]", "data-shelf-category", st.category, true);
   apply("[data-shelf-status]", "data-shelf-status", st.status, false);
 }
 
-function renderPagination(target: HTMLElement, basePath: string, st: ShelfState, total: number, labels: MediaShelfIslandLabels): void {
+function renderPagination(
+  target: HTMLElement,
+  basePath: string,
+  st: ShelfState,
+  total: number,
+  labels: MediaShelfIslandLabels,
+): void {
   const totalPages = Math.max(1, Math.ceil(total / Math.max(1, st.pageSize)));
-  if (totalPages <= 1) { target.hidden = true; target.replaceChildren(); return; }
+  if (totalPages <= 1) {
+    target.hidden = true;
+    target.replaceChildren();
+    return;
+  }
   const row = el("div", "rin-shelf-pagination-bar");
   const link = (label: string, p: number, rel: string, cls: string) => {
     const a = el("a", `rin-shelf-pill ${cls}`, label);
@@ -184,7 +212,11 @@ function renderPagination(target: HTMLElement, basePath: string, st: ShelfState,
     a.setAttribute("data-shelf-page-link", String(p));
     return a;
   };
-  const info = el("span", "rin-text rin-shelf-page-info", fmt(labels.pageInfoTemplate, { page: st.page, totalPages }));
+  const info = el(
+    "span",
+    "rin-text rin-shelf-page-info",
+    fmt(labels.pageInfoTemplate, { page: st.page, totalPages }),
+  );
   Object.assign(info.dataset, { size: "xs", tone: "muted" });
   add(
     row,
@@ -196,8 +228,13 @@ function renderPagination(target: HTMLElement, basePath: string, st: ShelfState,
   target.replaceChildren(row);
 }
 
-export async function mountMediaShelfIsland(root: HTMLElement, props: MediaShelfIslandProps): Promise<void> {
-  const pageEl = root.closest<HTMLElement>("[data-shelf-page]") ?? document.querySelector<HTMLElement>("[data-shelf-page]");
+export async function mountMediaShelfIsland(
+  root: HTMLElement,
+  props: MediaShelfIslandProps,
+): Promise<void> {
+  const pageEl =
+    root.closest<HTMLElement>("[data-shelf-page]") ??
+    document.querySelector<HTMLElement>("[data-shelf-page]");
   if (!pageEl || pageEl.dataset.shelfBound === "1") return;
   const resultsEl = pageEl.querySelector<HTMLElement>("[data-shelf-results]");
   const paginationEl = pageEl.querySelector<HTMLElement>("[data-shelf-pagination]");
@@ -213,7 +250,11 @@ export async function mountMediaShelfIsland(root: HTMLElement, props: MediaShelf
   };
   let activeCtrl: AbortController | null = null;
 
-  async function navigate(next: ShelfState, pushHistory: boolean, fallbackHref: string): Promise<void> {
+  async function navigate(
+    next: ShelfState,
+    pushHistory: boolean,
+    fallbackHref: string,
+  ): Promise<void> {
     activeCtrl?.abort();
     const ctrl = new AbortController();
     activeCtrl = ctrl;
@@ -222,7 +263,10 @@ export async function mountMediaShelfIsland(root: HTMLElement, props: MediaShelf
     if (next.category) sp.set("category", next.category);
     if (next.status) sp.set("status", next.status);
     try {
-      const res = await fetch(`/api/v1/media-shelf/items?${sp.toString()}`, { signal: ctrl.signal, headers: { Accept: "application/json" } });
+      const res = await fetch(`/api/v1/media-shelf/items?${sp.toString()}`, {
+        signal: ctrl.signal,
+        headers: { Accept: "application/json" },
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as ShelfApiResponse;
       if (ctrl.signal.aborted) return;
@@ -250,27 +294,66 @@ export async function mountMediaShelfIsland(root: HTMLElement, props: MediaShelf
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (pushHistory) window.location.assign(fallbackHref);
     } finally {
-      if (activeCtrl === ctrl) { activeCtrl = null; delete resultsEl!.dataset.shelfLoading; }
+      if (activeCtrl === ctrl) {
+        activeCtrl = null;
+        delete resultsEl!.dataset.shelfLoading;
+      }
     }
   }
 
   pageEl.addEventListener("click", (ev) => {
-    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (
+      ev.defaultPrevented ||
+      ev.button !== 0 ||
+      ev.metaKey ||
+      ev.ctrlKey ||
+      ev.shiftKey ||
+      ev.altKey
+    )
+      return;
     const t = ev.target as HTMLElement | null;
     const cat = t?.closest<HTMLAnchorElement>("[data-shelf-category]");
-    if (cat && pageEl.contains(cat)) { ev.preventDefault(); void navigate({ ...state, category: cat.getAttribute("data-shelf-category") ?? "", page: 1 }, true, cat.href); return; }
+    if (cat && pageEl.contains(cat)) {
+      ev.preventDefault();
+      void navigate(
+        { ...state, category: cat.getAttribute("data-shelf-category") ?? "", page: 1 },
+        true,
+        cat.href,
+      );
+      return;
+    }
     const st = t?.closest<HTMLAnchorElement>("[data-shelf-status]");
-    if (st && pageEl.contains(st)) { ev.preventDefault(); void navigate({ ...state, status: st.getAttribute("data-shelf-status") ?? "", page: 1 }, true, st.href); return; }
+    if (st && pageEl.contains(st)) {
+      ev.preventDefault();
+      void navigate(
+        { ...state, status: st.getAttribute("data-shelf-status") ?? "", page: 1 },
+        true,
+        st.href,
+      );
+      return;
+    }
     const pg = t?.closest<HTMLAnchorElement>("[data-shelf-page-link]");
     const p = pg ? Number(pg.getAttribute("data-shelf-page-link")) : NaN;
-    if (pg && pageEl.contains(pg) && Number.isFinite(p) && p >= 1) { ev.preventDefault(); void navigate({ ...state, page: Math.trunc(p) }, true, pg.href); }
+    if (pg && pageEl.contains(pg) && Number.isFinite(p) && p >= 1) {
+      ev.preventDefault();
+      void navigate({ ...state, page: Math.trunc(p) }, true, pg.href);
+    }
   });
 
   window.addEventListener("popstate", () => {
     const url = new URL(window.location.href);
     const m = url.pathname.match(PAGE_PATH_RE);
     const rawPage = Number(m?.[1] ?? url.searchParams.get("page") ?? 1);
-    void navigate({ category: url.searchParams.get("category") ?? "", status: url.searchParams.get("status") ?? "", page: Number.isFinite(rawPage) && rawPage >= 1 ? Math.trunc(rawPage) : 1, pageSize: state.pageSize }, false, window.location.href);
+    void navigate(
+      {
+        category: url.searchParams.get("category") ?? "",
+        status: url.searchParams.get("status") ?? "",
+        page: Number.isFinite(rawPage) && rawPage >= 1 ? Math.trunc(rawPage) : 1,
+        pageSize: state.pageSize,
+      },
+      false,
+      window.location.href,
+    );
   });
 }
 

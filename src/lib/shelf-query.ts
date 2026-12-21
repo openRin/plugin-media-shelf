@@ -4,9 +4,9 @@ import {
   isShelfSource,
   isShelfStatus,
   type MediaShelfItem,
-  sanitizeHttpUrl,
   type ShelfCategory,
   type ShelfStatus,
+  sanitizeHttpUrl,
 } from "./types.ts";
 
 export interface RawMediaShelfRow {
