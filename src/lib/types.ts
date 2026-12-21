@@ -73,7 +73,11 @@ export function isSafeHttpUrl(raw: string): boolean {
   if (trimmed.length > SHELF_MAX_URL_LENGTH) return false;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username &&
+      !parsed.password
+    );
   } catch {
     return false;
   }
@@ -86,6 +90,7 @@ export function sanitizeHttpUrl(raw: unknown): string {
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    if (parsed.username || parsed.password) return "";
     return parsed.toString();
   } catch {
     return "";

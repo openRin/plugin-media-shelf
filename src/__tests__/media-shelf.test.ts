@@ -731,3 +731,55 @@ describe("Admin routes & MCP tools", () => {
     expect((afterDelete.data as { total: number }).total).toBe(0);
   });
 });
+
+describe("media-shelf security regressions", () => {
+  it("rejects credentialed URLs, blocks Bangumi 3xx redirects, and enforces byte cap", async () => {
+    const { isSafeHttpUrl, sanitizeHttpUrl } = await import("../lib/types.ts");
+    const { BANGUMI_MAX_RESPONSE_BYTES, fetchBangumiCategoryCollections } = await import(
+      "../lib/bangumi-sync.ts"
+    );
+
+    expect(isSafeHttpUrl("https://user:pass@example.com/cover.jpg")).toBe(false);
+    expect(sanitizeHttpUrl("https://user:pass@example.com/cover.jpg")).toBe("");
+
+    let seenRedirect: RequestRedirect | undefined;
+    let cancelled = false;
+    const redirectFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirect = init?.redirect;
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 302, headers: { Location: "https://internal.invalid/" } },
+      );
+    }) as unknown as typeof fetch;
+
+    await expect(fetchBangumiCategoryCollections("tester", "anime", redirectFetch)).rejects.toThrow(
+      /unexpected redirect/,
+    );
+    expect(seenRedirect).toBe("manual");
+    expect(cancelled).toBe(true);
+
+    let bigCancelled = false;
+    const bigBytes = new Uint8Array(BANGUMI_MAX_RESPONSE_BYTES + 1024);
+    const bigFetch = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            ctrl.enqueue(bigBytes);
+          },
+          cancel() {
+            bigCancelled = true;
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+
+    await expect(fetchBangumiCategoryCollections("tester", "anime", bigFetch)).rejects.toThrow(
+      /exceeded/,
+    );
+    expect(bigCancelled).toBe(true);
+  });
+});

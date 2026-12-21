@@ -21,6 +21,34 @@ export const BANGUMI_API_BASE = "https://api.bgm.tv";
 export const BANGUMI_PAGE_LIMIT = 30;
 export const BANGUMI_MAX_ITEMS_PER_CATEGORY = 60;
 export const BANGUMI_TIMEOUT_MS = 10_000;
+export const BANGUMI_MAX_RESPONSE_BYTES = 1024 * 1024;
+
+async function readBoundedJson<T>(response: Response, maxBytes: number): Promise<T> {
+  const reader = response.body?.getReader();
+  if (!reader) return (await response.json()) as T;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {
+        // Best-effort cancellation when response exceeds byte cap.
+      });
+      throw new Error(`Bangumi API response exceeded ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(merged)) as T;
+}
 
 export const BANGUMI_SUBJECT_TYPE_MAP: Readonly<Record<ShelfCategory, number>> = {
   book: 1,
@@ -162,14 +190,28 @@ export async function fetchBangumiCategoryCollections(
         Accept: "application/json",
         "User-Agent": BANGUMI_USER_AGENT,
       },
+      redirect: "manual",
       signal: AbortSignal.timeout(BANGUMI_TIMEOUT_MS),
     });
 
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {
+        // Best-effort cleanup on disallowed redirect.
+      });
+      throw new Error(`Bangumi API unexpected redirect (${response.status}) for ${category}`);
+    }
+
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {
+        // Best-effort cleanup on non-OK HTTP response.
+      });
       throw new Error(`Bangumi API HTTP ${response.status} for ${category}`);
     }
 
-    const payload = (await response.json()) as BangumiCollectionsResponse;
+    const payload = await readBoundedJson<BangumiCollectionsResponse>(
+      response,
+      BANGUMI_MAX_RESPONSE_BYTES,
+    );
     const rows = Array.isArray(payload?.data) ? payload.data : [];
     for (const row of rows) {
       const mapped = mapBangumiCollectionItem(category, row);
