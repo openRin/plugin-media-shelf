@@ -28,7 +28,7 @@ import {
   type UpdateShelfItemInput,
   UpdateShelfItemSchema,
 } from "../lib/types.ts";
-import { ensureMediaShelfTables } from "../migrations.ts";
+import { ensureMediaShelfTables, withMediaShelfSchema } from "../migrations.ts";
 import { registerMediaShelfServerErrors } from "./errors.ts";
 
 export interface MediaShelfRouteDeps {
@@ -59,7 +59,6 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
 
   app.get("/items", async (c) => {
     const db = c.get("rawDb");
-    await ensureMediaShelfTables(db);
     const url = new URL(c.req.url);
     const rawCat = url.searchParams.get("category");
     const rawStatus = url.searchParams.get("status");
@@ -71,13 +70,15 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
         ? (clampInt(rawPage, 1, 10_000, 1) - 1) * limit
         : clampInt(url.searchParams.get("offset"), 0, 1_000_000, 0);
 
-    const result = await listShelfItems(db, {
-      category: rawCat && isShelfCategory(rawCat) ? rawCat : undefined,
-      status: rawStatus && isShelfStatus(rawStatus) ? rawStatus : undefined,
-      q,
-      limit,
-      offset,
-    });
+    const result = await withMediaShelfSchema(db, () =>
+      listShelfItems(db, {
+        category: rawCat && isShelfCategory(rawCat) ? rawCat : undefined,
+        status: rawStatus && isShelfStatus(rawStatus) ? rawStatus : undefined,
+        q,
+        limit,
+        offset,
+      }),
+    );
     const page = Math.floor(offset / limit) + 1;
     return c.json({
       items: result.items,

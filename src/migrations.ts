@@ -60,4 +60,22 @@ export async function ensureMediaShelfTables(db: RinD1Database): Promise<void> {
   return task;
 }
 
+export function isMissingMediaShelfSchemaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /no such (?:table|column)/i.test(msg);
+}
+
+/**
+ * Run a database operation lazily, initializing media-shelf tables once if the schema is missing.
+ */
+export async function withMediaShelfSchema<T>(db: RinD1Database, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingMediaShelfSchemaError(err)) throw err;
+    await ensureMediaShelfTables(db);
+    return fn();
+  }
+}
+
 export default MEDIA_SHELF_MIGRATIONS;

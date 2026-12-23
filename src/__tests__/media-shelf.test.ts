@@ -23,7 +23,11 @@ import {
   writeMediaShelfConfig,
 } from "../lib/shelf-store.ts";
 import { CreateShelfItemSchema, sanitizeHttpUrl } from "../lib/types.ts";
-import { ensureMediaShelfTables, MEDIA_SHELF_MIGRATIONS } from "../migrations.ts";
+import {
+  ensureMediaShelfTables,
+  MEDIA_SHELF_MIGRATIONS,
+  withMediaShelfSchema,
+} from "../migrations.ts";
 import { MEDIA_SHELF_MCP_TOOLS } from "../server/mcp-tools.ts";
 import { createMediaShelfPublicRoutes } from "../server/public-routes.ts";
 import { createMediaShelfRoutes } from "../server/routes.ts";
@@ -903,5 +907,328 @@ describe("media-shelf security regressions", () => {
       managed: true,
     });
     sqlite.close();
+  });
+
+  it("GET /items performs zero DDL on warm DB and lazily initializes on missing table", async () => {
+    const createSpyD1 = (withMediaShelfTable: boolean) => {
+      const sqlite = new Database(":memory:");
+      sqlite.exec(`CREATE TABLE IF NOT EXISTS site_settings (
+        key TEXT PRIMARY KEY NOT NULL,
+        value_json TEXT NOT NULL,
+        is_public INTEGER DEFAULT 0 NOT NULL,
+        updated_at TEXT DEFAULT '' NOT NULL
+      )`);
+      if (withMediaShelfTable) {
+        for (const mig of MEDIA_SHELF_MIGRATIONS) {
+          sqlite.exec(mig.sql);
+        }
+      }
+
+      const preparedSqls: string[] = [];
+      const makeStmt = (sql: string, args: unknown[] = []): RinD1PreparedStatement => ({
+        bind: (...nextArgs: unknown[]) => makeStmt(sql, nextArgs),
+        async all<T = Record<string, unknown>>(): Promise<RinD1Result<T>> {
+          const results = sqlite.prepare(sql).all(...(args as never[])) as T[];
+          return { results, success: true };
+        },
+        async first<T = Record<string, unknown>>(): Promise<T | null> {
+          const row = sqlite.prepare(sql).get(...(args as never[])) as T | null;
+          return row ?? null;
+        },
+        async run(): Promise<RinD1Result> {
+          sqlite.prepare(sql).run(...(args as never[]));
+          return { results: [], success: true };
+        },
+      });
+
+      const d1: RinD1Database = {
+        prepare: (sql: string) => {
+          preparedSqls.push(sql);
+          return makeStmt(sql);
+        },
+        async batch<T = unknown>(statements: RinD1PreparedStatement[]): Promise<RinD1Result<T>[]> {
+          const out: RinD1Result<T>[] = [];
+          sqlite.exec("BEGIN");
+          try {
+            for (const stmt of statements) {
+              out.push((await stmt.all<T>()) as RinD1Result<T>);
+            }
+            sqlite.exec("COMMIT");
+          } catch (err) {
+            sqlite.exec("ROLLBACK");
+            throw err;
+          }
+          return out;
+        },
+      };
+
+      return { d1, sqlite, preparedSqls };
+    };
+
+    const mountAdmin = (d1: RinD1Database) => {
+      const app = new Router<ServerEnv>();
+      app.use("*", async (c, next) => {
+        c.set("rawDb", d1 as unknown as D1Database);
+        c.set("user", { id: 1, role: "admin" } as never);
+        await next();
+      });
+      app.route("/v1/admin/media-shelf", createMediaShelfRoutes());
+      return app;
+    };
+
+    // Warm DB: zero DDL statements on GET /items
+    const warm = createSpyD1(true);
+    await createManualShelfItem(warm.d1, {
+      category: "anime",
+      status: "watching",
+      title: "Warm Item",
+    });
+    warm.preparedSqls.length = 0;
+
+    const warmApp = mountAdmin(warm.d1);
+    const warmRes = await warmApp.fetch(new Request("http://localhost/v1/admin/media-shelf/items"));
+    expect(warmRes.status).toBe(200);
+    const warmBody = (await warmRes.json()) as { items: Array<{ title: string }>; total: number };
+    expect(warmBody.total).toBe(1);
+    expect(warmBody.items[0]?.title).toBe("Warm Item");
+    expect(warm.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
+    warm.sqlite.close();
+
+    // Cold DB: missing table triggers lazy schema creation once, then zero DDL on next read
+    const cold = createSpyD1(false);
+    const coldApp = mountAdmin(cold.d1);
+    const coldRes1 = await coldApp.fetch(
+      new Request("http://localhost/v1/admin/media-shelf/items?limit=20"),
+    );
+    expect(coldRes1.status).toBe(200);
+    expect(await coldRes1.json()).toEqual({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      page: 1,
+    });
+    expect(
+      cold.preparedSqls.some((sql) => /CREATE TABLE IF NOT EXISTS media_shelf_items/i.test(sql)),
+    ).toBe(true);
+
+    cold.preparedSqls.length = 0;
+    const coldRes2 = await coldApp.fetch(
+      new Request("http://localhost/v1/admin/media-shelf/items"),
+    );
+    expect(coldRes2.status).toBe(200);
+    expect(cold.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
+
+    // Non-schema errors are rethrown without running DDL
+    await expect(
+      withMediaShelfSchema(cold.d1, async () => {
+        throw new Error("D1_ERROR: temporary overload");
+      }),
+    ).rejects.toThrow("temporary overload");
+    expect(cold.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
+    cold.sqlite.close();
+  });
+
+  it("acks queue and cron sync cleanly on D1 write-quota/read-only errors and rethrows transient errors", async () => {
+    const { isD1ReadOnlyOrQuotaError, mediaShelfServerPlugin } = await import("../server.ts");
+
+    expect(
+      isD1ReadOnlyOrQuotaError(
+        new Error(
+          "D1_ERROR: Your account has exceeded D1's free tier daily row write limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isD1ReadOnlyOrQuotaError(new Error("SQLITE_READONLY: attempt to write a readonly database")),
+    ).toBe(true);
+    expect(isD1ReadOnlyOrQuotaError(new Error("database is read-only"))).toBe(true);
+    expect(isD1ReadOnlyOrQuotaError(new Error("D1_ERROR: quota exceeded"))).toBe(true);
+    expect(isD1ReadOnlyOrQuotaError(new Error("D1_ERROR: temporary overload"))).toBe(false);
+    expect(isD1ReadOnlyOrQuotaError(new Error("D1_ERROR: no such table: media_shelf_items"))).toBe(
+      false,
+    );
+
+    let queueHandler:
+      | ((data: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<void>)
+      | undefined;
+    let cronHandler: ((ctx: { db: RinD1Database }) => Promise<void>) | undefined;
+
+    const mockQueue = {
+      register: (
+        _type: string,
+        handler: (data: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<void>,
+      ) => {
+        queueHandler = handler;
+        return () => {};
+      },
+    };
+    const mockCron = {
+      register: (_id: string, handler: (ctx: { db: RinD1Database }) => Promise<void>) => {
+        cronHandler = handler;
+        return () => {};
+      },
+    };
+
+    mediaShelfServerPlugin.apply(
+      {
+        require: (name: string) => {
+          if (name === "router") return { lazy: () => () => {} };
+          return undefined;
+        },
+        service: () => undefined,
+        inject: (deps: readonly string[], fn: (sub: unknown) => void) => {
+          if (deps.includes("queue")) {
+            fn({ require: () => mockQueue, onDispose: () => {} });
+          }
+          if (deps.includes("cron")) {
+            fn({ require: () => mockCron, onDispose: () => {} });
+          }
+        },
+        on: () => {},
+        onDispose: () => {},
+      } as never,
+      {},
+    );
+
+    expect(queueHandler).toBeDefined();
+    expect(cronHandler).toBeDefined();
+
+    const makeQuotaDdlDb = (errToThrow: Error): RinD1Database => {
+      const makeStmt = (): RinD1PreparedStatement => ({
+        bind: () => makeStmt(),
+        all: async () => {
+          throw errToThrow;
+        },
+        first: async <T = Record<string, unknown>>() =>
+          ({
+            value_json: JSON.stringify({
+              bangumiUsername: "rinuser",
+              syncTypes: ["anime"],
+              autoSync: true,
+            }),
+          }) as unknown as T | null,
+        run: async () => {
+          throw errToThrow;
+        },
+      });
+      return {
+        prepare: () => makeStmt(),
+        batch: async () => {
+          throw errToThrow;
+        },
+      };
+    };
+
+    const origWarn = console.warn;
+    const warnCalls: unknown[][] = [];
+    console.warn = (...args: unknown[]) => {
+      warnCalls.push(args);
+    };
+
+    try {
+      // 1) Queue handler resolves cleanly (acks) on D1 quota error during ensureMediaShelfTables
+      const advances: unknown[] = [];
+      await expect(
+        queueHandler!(
+          { username: "rinuser", syncTypes: ["anime"] },
+          {
+            db: makeQuotaDdlDb(new Error("D1_ERROR: daily row write limit exceeded")),
+            env: {},
+            attempts: 1,
+            isFinalAttempt: false,
+            job: {
+              isCancelled: async () => false,
+              advance: async (outcome: string) => {
+                advances.push(outcome);
+              },
+            },
+          },
+        ),
+      ).resolves.toBeUndefined();
+      expect(advances).toHaveLength(0);
+      expect(warnCalls.length).toBe(1);
+
+      // 2) Queue handler resolves cleanly when syncBangumiCollections write batch hits SQLITE_READONLY
+      warnCalls.length = 0;
+      const { d1: warmDb, sqlite } = createSqliteD1();
+      await ensureMediaShelfTables(warmDb);
+      const readonlyBatchDb: RinD1Database = {
+        prepare: (sql) => warmDb.prepare(sql),
+        batch: async () => {
+          throw new Error("attempt to write a readonly database");
+        },
+      };
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                subject_id: 400602,
+                type: 3,
+                rate: 9,
+                ep_status: 12,
+                subject: { id: 400602, name: "Frieren", total_episodes: 28 },
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
+
+      try {
+        await expect(
+          queueHandler!(
+            { username: "rinuser", syncTypes: ["anime"] },
+            {
+              db: readonlyBatchDb,
+              env: {},
+              attempts: 1,
+              isFinalAttempt: false,
+            },
+          ),
+        ).resolves.toBeUndefined();
+        expect(warnCalls.length).toBe(1);
+      } finally {
+        globalThis.fetch = origFetch;
+        sqlite.close();
+      }
+
+      // 3) Queue handler still throws on transient non-quota errors so queue can retry
+      warnCalls.length = 0;
+      await expect(
+        queueHandler!(
+          { username: "rinuser", syncTypes: ["anime"] },
+          {
+            db: makeQuotaDdlDb(new Error("D1_ERROR: temporary overload")),
+            env: {},
+            attempts: 1,
+            isFinalAttempt: false,
+          },
+        ),
+      ).rejects.toThrow("temporary overload");
+      expect(warnCalls.length).toBe(0);
+
+      // 4) Cron handler resolves cleanly on D1 quota/read-only error and logs once
+      warnCalls.length = 0;
+      await expect(
+        cronHandler!({
+          db: makeQuotaDdlDb(new Error("SQLITE_READONLY: database is read-only")),
+        }),
+      ).resolves.toBeUndefined();
+      expect(warnCalls.length).toBe(1);
+
+      // 5) Cron handler still throws on transient non-quota errors
+      warnCalls.length = 0;
+      await expect(
+        cronHandler!({
+          db: makeQuotaDdlDb(new Error("D1_ERROR: temporary overload")),
+        }),
+      ).rejects.toThrow("temporary overload");
+      expect(warnCalls.length).toBe(0);
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });
