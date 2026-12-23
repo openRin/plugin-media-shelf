@@ -17,6 +17,32 @@ registerMediaShelfServerErrors();
 
 export { MEDIA_SHELF_MIGRATIONS };
 
+const D1_READONLY_OR_QUOTA_RE =
+  /D1_ERROR.*(?:exceeded|limit|quota)|attempt to write a readonly database|SQLITE_READONLY|database is read-only|daily row/i;
+
+function extractErrorText(err: unknown, depth = 0): string {
+  if (depth > 3 || err == null) return "";
+  if (err instanceof Error) {
+    const causeText = err.cause !== undefined ? ` ${extractErrorText(err.cause, depth + 1)}` : "";
+    return `${err.message}${causeText}`;
+  }
+  if (typeof err === "object" && "message" in err) {
+    const msg = String((err as { message?: unknown }).message ?? "");
+    const cause =
+      "cause" in err ? ` ${extractErrorText((err as { cause?: unknown }).cause, depth + 1)}` : "";
+    return `${msg}${cause}`;
+  }
+  return String(err);
+}
+
+/**
+ * Detect D1 read-only or write-quota exhaustion errors that should not be retried by queues/cron.
+ */
+export function isD1ReadOnlyOrQuotaError(err: unknown): boolean {
+  if (!err) return false;
+  return D1_READONLY_OR_QUOTA_RE.test(extractErrorText(err));
+}
+
 function parseSyncTypesFromTask(raw: unknown): ShelfCategory[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const filtered = raw.filter((item): item is ShelfCategory => isShelfCategory(item));
@@ -88,15 +114,26 @@ export const mediaShelfServerPlugin = defineServerPlugin({
           MEDIA_SHELF_SYNC_TASK,
           async (data, taskCtx) => {
             const job = taskCtx.job;
-            if (job && (await job.isCancelled())) {
-              return;
-            }
-            await ensureMediaShelfTables(taskCtx.db);
-            const username = typeof data.username === "string" ? data.username.trim() : undefined;
-            const syncTypes = parseSyncTypesFromTask(data.syncTypes);
-            await syncBangumiCollections(taskCtx.db, { username, syncTypes });
-            if (job) {
-              await job.advance("completed", { cacheScope: MEDIA_SHELF_CACHE_SCOPE });
+            try {
+              if (job && (await job.isCancelled())) {
+                return;
+              }
+              await ensureMediaShelfTables(taskCtx.db);
+              const username = typeof data.username === "string" ? data.username.trim() : undefined;
+              const syncTypes = parseSyncTypesFromTask(data.syncTypes);
+              await syncBangumiCollections(taskCtx.db, { username, syncTypes });
+              if (job) {
+                await job.advance("completed", { cacheScope: MEDIA_SHELF_CACHE_SCOPE });
+              }
+            } catch (err) {
+              if (isD1ReadOnlyOrQuotaError(err)) {
+                console.warn(
+                  "[media-shelf] Skipping Bangumi sync task due to D1 read-only/quota limit:",
+                  err,
+                );
+                return;
+              }
+              throw err;
             }
           },
           {
@@ -114,13 +151,24 @@ export const mediaShelfServerPlugin = defineServerPlugin({
       const cron = cCtx.require("cron");
       cCtx.onDispose(
         cron.register(MEDIA_SHELF_CRON_ID, async ({ db }) => {
-          const config = await readMediaShelfConfig(db);
-          if (!config.autoSync || !config.bangumiUsername) return;
-          await ensureMediaShelfTables(db);
-          await syncBangumiCollections(db, {
-            username: config.bangumiUsername,
-            syncTypes: config.syncTypes,
-          });
+          try {
+            const config = await readMediaShelfConfig(db);
+            if (!config.autoSync || !config.bangumiUsername) return;
+            await ensureMediaShelfTables(db);
+            await syncBangumiCollections(db, {
+              username: config.bangumiUsername,
+              syncTypes: config.syncTypes,
+            });
+          } catch (err) {
+            if (isD1ReadOnlyOrQuotaError(err)) {
+              console.warn(
+                "[media-shelf] Skipping Bangumi cron sync due to D1 read-only/quota limit:",
+                err,
+              );
+              return;
+            }
+            throw err;
+          }
         }),
       );
     });
