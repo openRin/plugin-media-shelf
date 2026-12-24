@@ -28,6 +28,7 @@ import {
   type ShelfCategory,
   type ShelfStatus,
 } from "./lib/types.ts";
+import { isMissingMediaShelfSchemaError } from "./migrations.ts";
 import { CATEGORY_LABEL_KEY, ShelfPosterCard, STATUS_LABEL_KEY } from "./shelf-card.tsx";
 
 registerMediaShelfPublicI18n();
@@ -137,16 +138,19 @@ export async function loadShelfPageData(
       status,
       config: parseMediaShelfConfigJson(configRow?.value_json),
     };
-  } catch {
-    return {
-      items: [],
-      total: 0,
-      page,
-      pageSize: SHELF_PUBLIC_PAGE_SIZE,
-      category,
-      status,
-      config: DEFAULT_MEDIA_SHELF_CONFIG,
-    };
+  } catch (err) {
+    if (isMissingMediaShelfSchemaError(err)) {
+      return {
+        items: [],
+        total: 0,
+        page,
+        pageSize: SHELF_PUBLIC_PAGE_SIZE,
+        category,
+        status,
+        config: DEFAULT_MEDIA_SHELF_CONFIG,
+      };
+    }
+    throw err;
   }
 }
 
@@ -157,7 +161,8 @@ export async function resolveShelfMirrorPaths(ctx: ShelfMirrorPathsContext): Pro
       .prepare("SELECT COUNT(*) AS total FROM media_shelf_items")
       .first<{ total?: number }>();
     total = Number(row?.total ?? 0);
-  } catch {
+  } catch (err) {
+    if (!isMissingMediaShelfSchemaError(err)) throw err;
     total = 0;
   }
 

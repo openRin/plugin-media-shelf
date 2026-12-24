@@ -1,5 +1,6 @@
 import type { RinD1Database } from "@openrin/contracts";
 import { upsertSiteSettingsWithEpochBump } from "@openrin/core";
+import { isMissingMediaShelfSchemaError } from "../migrations.ts";
 import {
   DEFAULT_MEDIA_SHELF_CONFIG,
   MEDIA_SHELF_SETTING_KEY,
@@ -9,15 +10,19 @@ import {
 } from "./types.ts";
 
 export async function readMediaShelfConfig(db: RinD1Database): Promise<MediaShelfConfig> {
+  let row: { value_json?: string } | null;
   try {
-    const row = await db
+    row = await db
       .prepare("SELECT value_json FROM site_settings WHERE key = ? LIMIT 1")
       .bind(MEDIA_SHELF_SETTING_KEY)
       .first<{ value_json?: string }>();
-    return parseMediaShelfConfigJson(row?.value_json);
-  } catch {
-    return DEFAULT_MEDIA_SHELF_CONFIG;
+  } catch (err) {
+    if (isMissingMediaShelfSchemaError(err)) {
+      return DEFAULT_MEDIA_SHELF_CONFIG;
+    }
+    throw err;
   }
+  return parseMediaShelfConfigJson(row?.value_json);
 }
 
 export async function writeMediaShelfConfig(

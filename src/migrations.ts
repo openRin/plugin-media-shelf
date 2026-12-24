@@ -61,8 +61,23 @@ export async function ensureMediaShelfTables(db: RinD1Database): Promise<void> {
 }
 
 export function isMissingMediaShelfSchemaError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /no such (?:table|column)/i.test(msg);
+  let current: unknown = err;
+  for (let depth = 0; depth <= 3 && current != null; depth += 1) {
+    const msg =
+      current instanceof Error
+        ? current.message
+        : typeof current === "object" && "message" in current
+          ? String((current as { message?: unknown }).message ?? "")
+          : String(current);
+    if (/no such (?:table|column)/i.test(msg)) return true;
+    current =
+      current instanceof Error
+        ? current.cause
+        : typeof current === "object" && "cause" in current
+          ? (current as { cause?: unknown }).cause
+          : undefined;
+  }
+  return false;
 }
 
 /**

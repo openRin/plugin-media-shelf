@@ -1,5 +1,6 @@
 import type { RinD1Database } from "@openrin/contracts";
 import { prepareCacheEpochBumpStatement } from "@openrin/core";
+import { isMissingMediaShelfSchemaError } from "../migrations.ts";
 import {
   prepareUpsertExternalItem,
   readMediaShelfConfig,
@@ -283,8 +284,8 @@ export async function syncBangumiCollections(
     }
     try {
       await prepareCacheEpochBumpStatement(db as unknown as D1Database, nowIso).run();
-    } catch {
-      // site_settings may not exist in isolated plugin-only unit test databases
+    } catch (err) {
+      if (!isMissingMediaShelfSchemaError(err)) throw err;
     }
   }
 

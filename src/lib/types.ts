@@ -198,8 +198,9 @@ export function parseMediaShelfConfigJson(rawJson: string | null | undefined): M
   if (!rawJson) return DEFAULT_MEDIA_SHELF_CONFIG;
   try {
     return normalizeMediaShelfConfig(JSON.parse(rawJson));
-  } catch {
-    return DEFAULT_MEDIA_SHELF_CONFIG;
+  } catch (err) {
+    if (err instanceof SyntaxError) return DEFAULT_MEDIA_SHELF_CONFIG;
+    throw err;
   }
 }
 

@@ -13,6 +13,7 @@ import {
   type ShelfCategory,
   type ShelfStatus,
 } from "../lib/types.ts";
+import { isMissingMediaShelfSchemaError } from "../migrations.ts";
 
 export interface ShelfCounts {
   readonly total: number;
@@ -109,14 +110,17 @@ async function queryPublicShelfItems(
         statuses,
       } satisfies ShelfCounts,
     };
-  } catch {
-    return {
-      items: [],
-      total: 0,
-      page: params.page,
-      pageSize: params.pageSize,
-      counts: emptyCounts(),
-    };
+  } catch (err) {
+    if (isMissingMediaShelfSchemaError(err)) {
+      return {
+        items: [],
+        total: 0,
+        page: params.page,
+        pageSize: params.pageSize,
+        counts: emptyCounts(),
+      };
+    }
+    throw err;
   }
 }
 
