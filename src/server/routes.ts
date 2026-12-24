@@ -28,7 +28,11 @@ import {
   type UpdateShelfItemInput,
   UpdateShelfItemSchema,
 } from "../lib/types.ts";
-import { ensureMediaShelfTables, withMediaShelfSchema } from "../migrations.ts";
+import {
+  ensureMediaShelfTables,
+  isMissingMediaShelfSchemaError,
+  withMediaShelfSchema,
+} from "../migrations.ts";
 import { registerMediaShelfServerErrors } from "./errors.ts";
 
 export interface MediaShelfRouteDeps {
@@ -47,8 +51,8 @@ async function bumpCacheEpochSafe(db: RinD1Database): Promise<void> {
       db as unknown as D1Database,
       new Date().toISOString(),
     ).run();
-  } catch {
-    // Allow isolated unit tests without site_settings table to succeed cleanly
+  } catch (err) {
+    if (!isMissingMediaShelfSchemaError(err)) throw err;
   }
 }
 

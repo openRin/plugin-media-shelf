@@ -19,12 +19,19 @@ import {
   createManualShelfItem,
   deleteShelfItemById,
   listShelfItems,
+  readMediaShelfConfig,
   updateShelfItemById,
   writeMediaShelfConfig,
 } from "../lib/shelf-store.ts";
-import { CreateShelfItemSchema, sanitizeHttpUrl } from "../lib/types.ts";
+import {
+  CreateShelfItemSchema,
+  DEFAULT_MEDIA_SHELF_CONFIG,
+  parseMediaShelfConfigJson,
+  sanitizeHttpUrl,
+} from "../lib/types.ts";
 import {
   ensureMediaShelfTables,
+  isMissingMediaShelfSchemaError,
   MEDIA_SHELF_MIGRATIONS,
   withMediaShelfSchema,
 } from "../migrations.ts";
@@ -33,6 +40,7 @@ import { createMediaShelfPublicRoutes } from "../server/public-routes.ts";
 import { createMediaShelfRoutes } from "../server/routes.ts";
 import {
   buildShelfHref,
+  loadShelfPageData,
   mediaShelfSsrPlugin,
   resolveShelfMirrorPaths,
   type ShelfPageData,
@@ -364,6 +372,7 @@ describe("SSR /shelf page", () => {
         return () => {};
       },
       addLiveFragment: () => () => {},
+      addProseEmbed: () => () => {},
       registerEnhancerTrigger: () => () => {},
       extendPageBatch: () => () => {},
     };
@@ -1229,6 +1238,240 @@ describe("media-shelf security regressions", () => {
       expect(warnCalls.length).toBe(0);
     } finally {
       console.warn = origWarn;
+    }
+  });
+
+  it("only swallows missing-schema and JSON SyntaxError while rethrowing unexpected DB errors", async () => {
+    const transientErr = new Error("D1_ERROR: temporary overload");
+    const missingTableErr = new Error("D1_ERROR: no such table: media_shelf_items");
+    const wrappedMissingErr = new Error("query failed", {
+      cause: new Error("no such column: rating"),
+    });
+
+    expect(isMissingMediaShelfSchemaError(missingTableErr)).toBe(true);
+    expect(isMissingMediaShelfSchemaError(wrappedMissingErr)).toBe(true);
+    expect(isMissingMediaShelfSchemaError(transientErr)).toBe(false);
+
+    // Corrupt JSON still falls back to default config
+    expect(parseMediaShelfConfigJson("{broken json")).toEqual(DEFAULT_MEDIA_SHELF_CONFIG);
+
+    const makeFailingDb = (errToThrow: Error): RinD1Database => {
+      const makeStmt = (): RinD1PreparedStatement => ({
+        bind: () => makeStmt(),
+        all: async () => {
+          throw errToThrow;
+        },
+        first: async () => {
+          throw errToThrow;
+        },
+        run: async () => {
+          throw errToThrow;
+        },
+      });
+      return {
+        prepare: () => makeStmt(),
+        batch: async () => {
+          throw errToThrow;
+        },
+      };
+    };
+
+    // shelf-config.ts: missing table falls back, unexpected DB error rethrows
+    expect(await readMediaShelfConfig(makeFailingDb(missingTableErr))).toEqual(
+      DEFAULT_MEDIA_SHELF_CONFIG,
+    );
+    expect(await readMediaShelfConfig(makeFailingDb(wrappedMissingErr))).toEqual(
+      DEFAULT_MEDIA_SHELF_CONFIG,
+    );
+    await expect(readMediaShelfConfig(makeFailingDb(transientErr))).rejects.toThrow(
+      "temporary overload",
+    );
+
+    // ssr.tsx: missing table falls back, unexpected DB error rethrows
+    const shelfUrl = new URL("https://example.com/shelf");
+    const missingPage = await loadShelfPageData(makeFailingDb(missingTableErr), shelfUrl);
+    expect(missingPage.items).toEqual([]);
+    expect(missingPage.total).toBe(0);
+    await expect(loadShelfPageData(makeFailingDb(transientErr), shelfUrl)).rejects.toThrow(
+      "temporary overload",
+    );
+    expect(
+      await resolveShelfMirrorPaths({
+        db: makeFailingDb(missingTableErr),
+        locales: ["en"],
+        defaultLocale: "en",
+      }),
+    ).toEqual(["/shelf"]);
+    await expect(
+      resolveShelfMirrorPaths({
+        db: makeFailingDb(transientErr),
+        locales: ["en"],
+        defaultLocale: "en",
+      }),
+    ).rejects.toThrow("temporary overload");
+
+    // public-routes.ts: missing table returns empty 200, unexpected DB error returns 500
+    const mountPublic = (db: RinD1Database) => {
+      const outer = new Router();
+      let capturedError: unknown;
+      outer.onError((err, c) => {
+        capturedError = err;
+        return c.json({ error: "internal" }, 500);
+      });
+      outer.use("*", async (c, next) => {
+        c.set("rawDb" as never, db as never);
+        await next();
+      });
+      outer.route("/v1/media-shelf", createMediaShelfPublicRoutes());
+      return { outer, getCapturedError: () => capturedError };
+    };
+
+    const missingPublic = mountPublic(makeFailingDb(missingTableErr));
+    const missingRes = await missingPublic.outer.fetch(
+      new Request("https://example.com/v1/media-shelf/items"),
+    );
+    expect(missingRes.status).toBe(200);
+    expect(await missingRes.json()).toMatchObject({ items: [], total: 0 });
+    expect(missingPublic.getCapturedError()).toBeUndefined();
+
+    const failingPublic = mountPublic(makeFailingDb(transientErr));
+    const failingRes = await failingPublic.outer.fetch(
+      new Request("https://example.com/v1/media-shelf/items"),
+    );
+    expect(failingRes.status).toBe(500);
+    expect(failingPublic.getCapturedError()).toBe(transientErr);
+
+    // routes.ts: cache epoch bump ignores missing site_settings, rethrows unexpected DB error
+    const mountAdminWithEpochFail = (epochErr: Error) => {
+      const { d1: baseDb, sqlite } = createSqliteD1();
+      const wrappedDb: RinD1Database = {
+        prepare: (sql) => {
+          const stmt = baseDb.prepare(sql);
+          if (sql.includes("site_settings")) {
+            const failStmt = (): RinD1PreparedStatement => ({
+              bind: () => failStmt(),
+              all: async () => {
+                throw epochErr;
+              },
+              first: async () => {
+                throw epochErr;
+              },
+              run: async () => {
+                throw epochErr;
+              },
+            });
+            return failStmt();
+          }
+          return stmt;
+        },
+        batch: (stmts) => baseDb.batch(stmts),
+      };
+      const outer = new Router<ServerEnv>();
+      let capturedError: unknown;
+      outer.onError((err, c) => {
+        capturedError = err;
+        return c.json({ error: "internal" }, 500);
+      });
+      outer.use("*", async (c, next) => {
+        c.set("rawDb", wrappedDb as unknown as D1Database);
+        c.set("user", { id: 1, role: "admin" } as never);
+        await next();
+      });
+      outer.route("/v1/admin/media-shelf", createMediaShelfRoutes());
+      return { outer, sqlite, getCapturedError: () => capturedError };
+    };
+
+    const missingSettingsAdmin = mountAdminWithEpochFail(
+      new Error("D1_ERROR: no such table: site_settings"),
+    );
+    try {
+      const res = await missingSettingsAdmin.outer.fetch(
+        new Request("https://example.com/v1/admin/media-shelf/items", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ category: "book", status: "wishlist", title: "Dune" }),
+        }),
+      );
+      expect(res.status).toBe(201);
+      expect(missingSettingsAdmin.getCapturedError()).toBeUndefined();
+    } finally {
+      missingSettingsAdmin.sqlite.close();
+    }
+
+    const failingSettingsAdmin = mountAdminWithEpochFail(transientErr);
+    try {
+      const res = await failingSettingsAdmin.outer.fetch(
+        new Request("https://example.com/v1/admin/media-shelf/items", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ category: "book", status: "wishlist", title: "Dune" }),
+        }),
+      );
+      expect(res.status).toBe(500);
+      expect(failingSettingsAdmin.getCapturedError()).toBe(transientErr);
+    } finally {
+      failingSettingsAdmin.sqlite.close();
+    }
+
+    // bangumi-sync.ts: cache epoch bump ignores missing site_settings, rethrows unexpected DB error
+    const mockBangumiFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: [{ subject_id: 1, type: 2, subject: { id: 1, name: "Akira" } }],
+          total: 1,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const makeSyncDb = (epochErr: Error) => {
+      const { d1: baseDb, sqlite } = createSqliteD1();
+      const db: RinD1Database = {
+        prepare: (sql) => {
+          if (sql.includes("site_settings")) {
+            const failStmt = (): RinD1PreparedStatement => ({
+              bind: () => failStmt(),
+              all: async () => {
+                throw epochErr;
+              },
+              first: async () => {
+                throw epochErr;
+              },
+              run: async () => {
+                throw epochErr;
+              },
+            });
+            return failStmt();
+          }
+          return baseDb.prepare(sql);
+        },
+        batch: (stmts) => baseDb.batch(stmts),
+      };
+      return { db, sqlite };
+    };
+
+    const missingSync = makeSyncDb(new Error("D1_ERROR: no such table: site_settings"));
+    try {
+      const res = await syncBangumiCollections(missingSync.db, {
+        username: "rinuser",
+        syncTypes: ["anime"],
+        fetchImpl: mockBangumiFetch,
+      });
+      expect(res.synced).toBe(1);
+    } finally {
+      missingSync.sqlite.close();
+    }
+
+    const failingSync = makeSyncDb(transientErr);
+    try {
+      await expect(
+        syncBangumiCollections(failingSync.db, {
+          username: "rinuser",
+          syncTypes: ["anime"],
+          fetchImpl: mockBangumiFetch,
+        }),
+      ).rejects.toThrow("temporary overload");
+    } finally {
+      failingSync.sqlite.close();
     }
   });
 });
