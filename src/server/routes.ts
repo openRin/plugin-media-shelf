@@ -28,11 +28,7 @@ import {
   type UpdateShelfItemInput,
   UpdateShelfItemSchema,
 } from "../lib/types.ts";
-import {
-  ensureMediaShelfTables,
-  isMissingMediaShelfSchemaError,
-  withMediaShelfSchema,
-} from "../migrations.ts";
+import { ensureMediaShelfTables, isMissingMediaShelfSchemaError } from "../migrations.ts";
 import { registerMediaShelfServerErrors } from "./errors.ts";
 
 export interface MediaShelfRouteDeps {
@@ -74,15 +70,22 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
         ? (clampInt(rawPage, 1, 10_000, 1) - 1) * limit
         : clampInt(url.searchParams.get("offset"), 0, 1_000_000, 0);
 
-    const result = await withMediaShelfSchema(db, () =>
-      listShelfItems(db, {
+    let result: Awaited<ReturnType<typeof listShelfItems>>;
+    try {
+      result = await listShelfItems(db, {
         category: rawCat && isShelfCategory(rawCat) ? rawCat : undefined,
         status: rawStatus && isShelfStatus(rawStatus) ? rawStatus : undefined,
         q,
         limit,
         offset,
-      }),
-    );
+      });
+    } catch (err) {
+      if (isMissingMediaShelfSchemaError(err)) {
+        result = { items: [], total: 0 };
+      } else {
+        throw err;
+      }
+    }
     const page = Math.floor(offset / limit) + 1;
     return c.json({
       items: result.items,

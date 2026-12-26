@@ -2,6 +2,9 @@ import type { RinD1Database } from "@openrin/contracts";
 import { prepareCacheEpochBumpStatement } from "@openrin/core";
 import { isMissingMediaShelfSchemaError } from "../migrations.ts";
 import {
+  isExternalShelfItemUnchanged,
+  listExistingExternalItems,
+  normalizeExternalShelfItem,
   prepareUpsertExternalItem,
   readMediaShelfConfig,
   type UpsertExternalShelfItemInput,
@@ -276,16 +279,48 @@ export async function syncBangumiCollections(
   }
 
   if (allItems.length > 0) {
-    const chunkSize = 25;
-    for (let i = 0; i < allItems.length; i += chunkSize) {
-      const slice = allItems.slice(i, i + chunkSize);
-      const stmts = slice.map((item) => prepareUpsertExternalItem(db, item, nowIso));
-      await db.batch(stmts);
+    const existingBySourceId = await listExistingExternalItems(
+      db,
+      "bangumi",
+      allItems.map((item) => item.sourceId),
+    );
+    const changedItems: UpsertExternalShelfItemInput[] = [];
+    for (const item of allItems) {
+      const existing = existingBySourceId.get(item.sourceId);
+      if (isExternalShelfItemUnchanged(existing, item)) continue;
+      changedItems.push(item);
+      const norm = normalizeExternalShelfItem(item);
+      existingBySourceId.set(item.sourceId, {
+        id: existing?.id ?? 0,
+        category: norm.category,
+        status: norm.status,
+        title: norm.title,
+        original_title: norm.originalTitle,
+        cover_url: norm.coverUrl,
+        external_url: norm.externalUrl,
+        source: norm.source,
+        source_id: norm.sourceId,
+        progress: norm.progress,
+        total_progress: norm.totalProgress,
+        rating: norm.rating,
+        note: norm.note,
+        updated_at: norm.updatedAt ?? existing?.updated_at ?? nowIso,
+        created_at: existing?.created_at ?? nowIso,
+      });
     }
-    try {
-      await prepareCacheEpochBumpStatement(db as unknown as D1Database, nowIso).run();
-    } catch (err) {
-      if (!isMissingMediaShelfSchemaError(err)) throw err;
+
+    if (changedItems.length > 0) {
+      const chunkSize = 25;
+      for (let i = 0; i < changedItems.length; i += chunkSize) {
+        const slice = changedItems.slice(i, i + chunkSize);
+        const stmts = slice.map((item) => prepareUpsertExternalItem(db, item, nowIso));
+        await db.batch(stmts);
+      }
+      try {
+        await prepareCacheEpochBumpStatement(db as unknown as D1Database, nowIso).run();
+      } catch (err) {
+        if (!isMissingMediaShelfSchemaError(err)) throw err;
+      }
     }
   }
 

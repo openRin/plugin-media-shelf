@@ -1,5 +1,5 @@
 import type { RinD1Database } from "@openrin/contracts";
-import { upsertSiteSettingsWithEpochBump } from "@openrin/core";
+import { upsertSiteSetting } from "@openrin/core";
 import { isMissingMediaShelfSchemaError } from "../migrations.ts";
 import {
   DEFAULT_MEDIA_SHELF_CONFIG,
@@ -30,12 +30,6 @@ export async function writeMediaShelfConfig(
   input: MediaShelfConfig,
 ): Promise<MediaShelfConfig> {
   const normalized = normalizeMediaShelfConfig(input);
-  await upsertSiteSettingsWithEpochBump(db as unknown as D1Database, [
-    {
-      key: MEDIA_SHELF_SETTING_KEY,
-      value: normalized,
-      isPublic: false,
-    },
-  ]);
+  await upsertSiteSetting(db as unknown as D1Database, MEDIA_SHELF_SETTING_KEY, normalized, false);
   return normalized;
 }

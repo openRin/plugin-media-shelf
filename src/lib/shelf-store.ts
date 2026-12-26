@@ -198,12 +198,99 @@ export async function deleteShelfItemById(db: RinD1Database, id: number): Promis
   return Boolean(row?.id);
 }
 
+export function normalizeExternalShelfItem(item: UpsertExternalShelfItemInput) {
+  const updatedAt = item.updatedAt?.trim() || undefined;
+  return {
+    category: item.category,
+    status: item.status,
+    title: item.title.trim().slice(0, SHELF_MAX_TITLE_LENGTH),
+    originalTitle: item.originalTitle.trim().slice(0, SHELF_MAX_TITLE_LENGTH),
+    coverUrl: sanitizeHttpUrl(item.coverUrl),
+    externalUrl: sanitizeHttpUrl(item.externalUrl),
+    source: item.source,
+    sourceId: item.sourceId,
+    progress: clampInt(item.progress, 0, 100_000, 0),
+    totalProgress: clampInt(item.totalProgress, 0, 100_000, 0),
+    rating: clampInt(item.rating, 0, 5, 0),
+    note: item.note.trim().slice(0, SHELF_MAX_NOTE_LENGTH),
+    updatedAt,
+  };
+}
+
+export async function listExistingExternalItems(
+  db: RinD1Database,
+  source: ShelfSource,
+  sourceIds: readonly string[],
+): Promise<Map<string, RawMediaShelfRow>> {
+  const uniqueIds = Array.from(new Set(sourceIds.filter(Boolean)));
+  const existing = new Map<string, RawMediaShelfRow>();
+  if (uniqueIds.length === 0) return existing;
+
+  const chunkSize = 50;
+  const stmts: RinD1PreparedStatement[] = [];
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const slice = uniqueIds.slice(i, i + chunkSize);
+    const placeholders = slice.map(() => "?").join(", ");
+    stmts.push(
+      db
+        .prepare(
+          `SELECT id, category, status, title, original_title, cover_url, external_url,
+                  source, source_id, progress, total_progress, rating, note, updated_at, created_at
+           FROM media_shelf_items
+           WHERE source = ? AND source_id IN (${placeholders})`,
+        )
+        .bind(source, ...slice),
+    );
+  }
+
+  const results = await db.batch<RawMediaShelfRow>(stmts);
+  for (const res of results) {
+    for (const row of (res?.results ?? []) as unknown as RawMediaShelfRow[]) {
+      if (row.source_id) {
+        existing.set(String(row.source_id), row);
+      }
+    }
+  }
+  return existing;
+}
+
+export function isExternalShelfItemUnchanged(
+  existing: RawMediaShelfRow | undefined,
+  item: UpsertExternalShelfItemInput,
+): boolean {
+  if (!existing) return false;
+  const next = normalizeExternalShelfItem(item);
+  if (
+    existing.category !== next.category ||
+    existing.status !== next.status ||
+    String(existing.title ?? "") !== next.title ||
+    String(existing.original_title ?? "") !== next.originalTitle ||
+    sanitizeHttpUrl(existing.cover_url) !== next.coverUrl ||
+    sanitizeHttpUrl(existing.external_url) !== next.externalUrl ||
+    clampInt(existing.progress, 0, 100_000, 0) !== next.progress ||
+    clampInt(existing.total_progress, 0, 100_000, 0) !== next.totalProgress ||
+    clampInt(existing.rating, 0, 5, 0) !== next.rating ||
+    String(existing.note ?? "") !== next.note
+  ) {
+    return false;
+  }
+  if (next.updatedAt && String(existing.updated_at ?? "") !== next.updatedAt) {
+    return false;
+  }
+  return true;
+}
+
 export function prepareUpsertExternalItem(
   db: RinD1Database,
   item: UpsertExternalShelfItemInput,
   nowIso = new Date().toISOString(),
 ): RinD1PreparedStatement {
-  const updatedAt = item.updatedAt?.trim() || nowIso;
+  const normalized = normalizeExternalShelfItem(item);
+  const hasExplicitUpdatedAt = Boolean(normalized.updatedAt);
+  const updatedAt = normalized.updatedAt ?? nowIso;
+  const updatedAtDiffClause = hasExplicitUpdatedAt
+    ? "\n        OR media_shelf_items.updated_at IS NOT excluded.updated_at"
+    : "";
   return db
     .prepare(
       `INSERT INTO media_shelf_items (
@@ -222,21 +309,32 @@ export function prepareUpsertExternalItem(
         total_progress = excluded.total_progress,
         rating = excluded.rating,
         note = excluded.note,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at
+      WHERE
+        media_shelf_items.category IS NOT excluded.category
+        OR media_shelf_items.status IS NOT excluded.status
+        OR media_shelf_items.title IS NOT excluded.title
+        OR media_shelf_items.original_title IS NOT excluded.original_title
+        OR media_shelf_items.cover_url IS NOT excluded.cover_url
+        OR media_shelf_items.external_url IS NOT excluded.external_url
+        OR media_shelf_items.progress IS NOT excluded.progress
+        OR media_shelf_items.total_progress IS NOT excluded.total_progress
+        OR media_shelf_items.rating IS NOT excluded.rating
+        OR media_shelf_items.note IS NOT excluded.note${updatedAtDiffClause}`,
     )
     .bind(
-      item.category,
-      item.status,
-      item.title.trim().slice(0, SHELF_MAX_TITLE_LENGTH),
-      item.originalTitle.trim().slice(0, SHELF_MAX_TITLE_LENGTH),
-      sanitizeHttpUrl(item.coverUrl),
-      sanitizeHttpUrl(item.externalUrl),
-      item.source,
-      item.sourceId,
-      clampInt(item.progress, 0, 100_000, 0),
-      clampInt(item.totalProgress, 0, 100_000, 0),
-      clampInt(item.rating, 0, 5, 0),
-      item.note.trim().slice(0, SHELF_MAX_NOTE_LENGTH),
+      normalized.category,
+      normalized.status,
+      normalized.title,
+      normalized.originalTitle,
+      normalized.coverUrl,
+      normalized.externalUrl,
+      normalized.source,
+      normalized.sourceId,
+      normalized.progress,
+      normalized.totalProgress,
+      normalized.rating,
+      normalized.note,
       updatedAt,
       nowIso,
     );

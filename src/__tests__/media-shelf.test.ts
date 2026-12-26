@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import type { RinD1Database, RinD1PreparedStatement, RinD1Result } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import * as v from "@openrin/contracts/validate";
+import { SETTING_KEYS } from "@openrin/core";
 import { renderNode, type SsrNode } from "@openrin/jsx";
 import type { SsrPageDefinition, SsrRegistryService } from "@openrin/plugin-kernel/ssr";
 import type { ServerEnv } from "@openrin/server";
@@ -918,7 +919,7 @@ describe("media-shelf security regressions", () => {
     sqlite.close();
   });
 
-  it("GET /items performs zero DDL on warm DB and lazily initializes on missing table", async () => {
+  it("GET /items performs zero DDL on both warm DB and cold read-only DB with missing table", async () => {
     const createSpyD1 = (withMediaShelfTable: boolean) => {
       const sqlite = new Database(":memory:");
       sqlite.exec(`CREATE TABLE IF NOT EXISTS site_settings (
@@ -1003,7 +1004,7 @@ describe("media-shelf security regressions", () => {
     expect(warm.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
     warm.sqlite.close();
 
-    // Cold DB: missing table triggers lazy schema creation once, then zero DDL on next read
+    // Cold DB: missing table returns empty 200 with zero DDL statements
     const cold = createSpyD1(false);
     const coldApp = mountAdmin(cold.d1);
     const coldRes1 = await coldApp.fetch(
@@ -1017,15 +1018,20 @@ describe("media-shelf security regressions", () => {
       offset: 0,
       page: 1,
     });
-    expect(
-      cold.preparedSqls.some((sql) => /CREATE TABLE IF NOT EXISTS media_shelf_items/i.test(sql)),
-    ).toBe(true);
+    expect(cold.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
 
     cold.preparedSqls.length = 0;
     const coldRes2 = await coldApp.fetch(
-      new Request("http://localhost/v1/admin/media-shelf/items"),
+      new Request("http://localhost/v1/admin/media-shelf/items?limit=20"),
     );
     expect(coldRes2.status).toBe(200);
+    expect(await coldRes2.json()).toEqual({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      page: 1,
+    });
     expect(cold.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
 
     // Non-schema errors are rethrown without running DDL
@@ -1035,7 +1041,195 @@ describe("media-shelf security regressions", () => {
       }),
     ).rejects.toThrow("temporary overload");
     expect(cold.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
+
+    // Non-schema error on GET /items returns 500 without running DDL
+    const failingAdmin = new Router<ServerEnv>();
+    let capturedErr: unknown;
+    failingAdmin.onError((err, c) => {
+      capturedErr = err;
+      return c.json({ error: "internal" }, 500);
+    });
+    const transientErr = new Error("D1_ERROR: temporary overload");
+    const failingDb: RinD1Database = {
+      prepare: (sql) => {
+        cold.preparedSqls.push(sql);
+        const failStmt = (): RinD1PreparedStatement => ({
+          bind: () => failStmt(),
+          all: async () => {
+            throw transientErr;
+          },
+          first: async () => {
+            throw transientErr;
+          },
+          run: async () => {
+            throw transientErr;
+          },
+        });
+        return failStmt();
+      },
+      batch: async () => {
+        throw transientErr;
+      },
+    };
+    failingAdmin.use("*", async (c, next) => {
+      c.set("rawDb", failingDb as unknown as D1Database);
+      c.set("user", { id: 1, role: "admin" } as never);
+      await next();
+    });
+    failingAdmin.route("/v1/admin/media-shelf", createMediaShelfRoutes());
+    cold.preparedSqls.length = 0;
+    const failRes = await failingAdmin.fetch(
+      new Request("http://localhost/v1/admin/media-shelf/items"),
+    );
+    expect(failRes.status).toBe(500);
+    expect(capturedErr).toBe(transientErr);
+    expect(cold.preparedSqls.some((sql) => /\bCREATE\s+(?:TABLE|INDEX)\b/i.test(sql))).toBe(false);
     cold.sqlite.close();
+  });
+
+  it("skips unchanged Bangumi rows and only bumps cache_epoch when at least one row changes", async () => {
+    const { d1: baseDb, sqlite } = createSqliteD1();
+    const writtenSqls: string[] = [];
+    const spyingDb: RinD1Database = {
+      prepare: (sql) => {
+        const track = () => {
+          if (/^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+            writtenSqls.push(sql);
+          }
+        };
+        const wrapStmt = (stmt: RinD1PreparedStatement): RinD1PreparedStatement => ({
+          bind: (...args: unknown[]) => wrapStmt(stmt.bind(...args)),
+          all: async <T = Record<string, unknown>>() => {
+            track();
+            return stmt.all<T>();
+          },
+          first: async <T = Record<string, unknown>>() => {
+            track();
+            return stmt.first<T>();
+          },
+          run: async () => {
+            track();
+            return stmt.run();
+          },
+        });
+        return wrapStmt(baseDb.prepare(sql));
+      },
+      batch: (stmts) => baseDb.batch(stmts),
+    };
+
+    const getEpoch = () => {
+      const row = sqlite
+        .prepare("SELECT value_json FROM site_settings WHERE key = ?")
+        .get(SETTING_KEYS.CACHE_EPOCH) as { value_json?: string } | null;
+      return row?.value_json ?? null;
+    };
+
+    let epStatus = 10;
+    const makeFetch = () =>
+      (async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                subject_id: 101,
+                type: 3,
+                rate: 8,
+                ep_status: epStatus,
+                comment: "good",
+                subject: { id: 101, name: "Show A", total_episodes: 12 },
+              },
+              {
+                subject_id: 102,
+                type: 2,
+                rate: 10,
+                ep_status: 24,
+                comment: "great",
+                updated_at: "2026-01-01T00:00:00.000Z",
+                subject: { id: 102, name: "Show B", total_episodes: 24 },
+              },
+            ],
+            total: 2,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
+
+    try {
+      // 1) First sync inserts 2 rows and bumps cache_epoch
+      const first = await syncBangumiCollections(spyingDb, {
+        username: "rinuser",
+        syncTypes: ["anime"],
+        fetchImpl: makeFetch(),
+        nowIso: "2026-01-02T00:00:00.000Z",
+      });
+      expect(first.synced).toBe(2);
+      expect(writtenSqls.filter((s) => s.includes("INSERT INTO media_shelf_items")).length).toBe(2);
+      expect(writtenSqls.filter((s) => s.includes("site_settings")).length).toBe(1);
+      expect(getEpoch()).toBe("2");
+
+      // 2) Second identical sync (even with a newer nowIso and item 101 lacking updated_at):
+      // 0 item writes and 0 cache_epoch bump
+      writtenSqls.length = 0;
+      const second = await syncBangumiCollections(spyingDb, {
+        username: "rinuser",
+        syncTypes: ["anime"],
+        fetchImpl: makeFetch(),
+        nowIso: "2026-01-03T00:00:00.000Z",
+      });
+      expect(second.synced).toBe(2);
+      expect(writtenSqls.length).toBe(0);
+      expect(getEpoch()).toBe("2");
+
+      // 3) Third sync updates only item 101: 1 item write and 1 cache_epoch bump
+      writtenSqls.length = 0;
+      epStatus = 11;
+      const third = await syncBangumiCollections(spyingDb, {
+        username: "rinuser",
+        syncTypes: ["anime"],
+        fetchImpl: makeFetch(),
+        nowIso: "2026-01-04T00:00:00.000Z",
+      });
+      expect(third.synced).toBe(2);
+      expect(writtenSqls.filter((s) => s.includes("INSERT INTO media_shelf_items")).length).toBe(1);
+      expect(writtenSqls.filter((s) => s.includes("site_settings")).length).toBe(1);
+      expect(getEpoch()).toBe("3");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("writeMediaShelfConfig stores private config without bumping cache_epoch", async () => {
+    const { d1, sqlite } = createSqliteD1();
+    try {
+      sqlite
+        .prepare(
+          "INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES (?, '5', 1, '2026-01-01T00:00:00.000Z')",
+        )
+        .run(SETTING_KEYS.CACHE_EPOCH);
+
+      const saved = await writeMediaShelfConfig(d1, {
+        bangumiUsername: "rinuser",
+        syncTypes: ["anime", "book"],
+        autoSync: true,
+        pageTitle: "My Shelf",
+      });
+      expect(saved.bangumiUsername).toBe("rinuser");
+
+      const configRow = sqlite
+        .prepare("SELECT value_json, is_public FROM site_settings WHERE key = 'mediaShelf.config'")
+        .get() as { value_json: string; is_public: number } | null;
+      expect(configRow?.is_public).toBe(0);
+      expect(JSON.parse(configRow?.value_json ?? "{}")).toMatchObject({
+        bangumiUsername: "rinuser",
+        autoSync: true,
+      });
+
+      const epochRow = sqlite
+        .prepare("SELECT value_json FROM site_settings WHERE key = ?")
+        .get(SETTING_KEYS.CACHE_EPOCH) as { value_json: string } | null;
+      expect(epochRow?.value_json).toBe("5");
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("acks queue and cron sync cleanly on D1 write-quota/read-only errors and rethrows transient errors", async () => {
