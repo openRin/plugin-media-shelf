@@ -275,3 +275,12 @@
   .rin-shelf-head { flex-wrap: wrap; row-gap: 0.25rem; }
   .rin-shelf-title { flex: 1 1 8rem; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .rin-shelf-pill,
+  .rin-shelf-results,
+  .rin-shelf-card,
+  .rin-shelf-title-icon {
+    transition: none;
+  }
+}
