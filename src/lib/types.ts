@@ -205,6 +205,9 @@ export function parseMediaShelfConfigJson(rawJson: string | null | undefined): M
 }
 
 export function clampInt(value: unknown, min: number, max: number, fallback = 0): number {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+    return fallback;
+  }
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(min, Math.min(max, Math.trunc(num)));

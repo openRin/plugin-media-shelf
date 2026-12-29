@@ -26,6 +26,7 @@ import {
 } from "../lib/shelf-store.ts";
 import {
   CreateShelfItemSchema,
+  clampInt,
   DEFAULT_MEDIA_SHELF_CONFIG,
   parseMediaShelfConfigJson,
   sanitizeHttpUrl,
@@ -1197,8 +1198,42 @@ describe("media-shelf security regressions", () => {
     }
   });
 
-  it("writeMediaShelfConfig stores private config without bumping cache_epoch", async () => {
+  it("clampInt returns fallback for null, undefined, empty string, and booleans", () => {
+    expect(clampInt(null, 1, 100, 20)).toBe(20);
+    expect(clampInt(undefined, 1, 100, 20)).toBe(20);
+    expect(clampInt("", 1, 100, 20)).toBe(20);
+    expect(clampInt(false, 1, 100, 20)).toBe(20);
+    expect(clampInt(true, 1, 100, 20)).toBe(20);
+    expect(clampInt(0, 1, 100, 20)).toBe(1);
+    expect(clampInt("15", 1, 100, 20)).toBe(15);
+    expect(clampInt("not-a-number", 1, 100, 20)).toBe(20);
+  });
+
+  it("writeMediaShelfConfig skips unchanged writes and bumps cache_epoch when pageTitle changes", async () => {
     const { d1, sqlite } = createSqliteD1();
+    let writeCalls = 0;
+    const trackedDb: RinD1Database = {
+      prepare: (sql) => {
+        const isWrite = /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql);
+        const wrapStmt = (stmt: RinD1PreparedStatement): RinD1PreparedStatement => ({
+          bind: (...args) => wrapStmt(stmt.bind(...args)),
+          all: async (...args) => {
+            if (isWrite) writeCalls += 1;
+            return stmt.all(...args);
+          },
+          first: async (...args) => {
+            if (isWrite) writeCalls += 1;
+            return stmt.first(...args);
+          },
+          run: async (...args) => {
+            if (isWrite) writeCalls += 1;
+            return stmt.run(...args);
+          },
+        });
+        return wrapStmt(d1.prepare(sql));
+      },
+      batch: async (stmts) => d1.batch(stmts),
+    };
     try {
       sqlite
         .prepare(
@@ -1206,13 +1241,15 @@ describe("media-shelf security regressions", () => {
         )
         .run(SETTING_KEYS.CACHE_EPOCH);
 
-      const saved = await writeMediaShelfConfig(d1, {
+      // 1) Initial write with non-empty pageTitle stores is_public=0 and bumps cache_epoch
+      const saved = await writeMediaShelfConfig(trackedDb, {
         bangumiUsername: "rinuser",
         syncTypes: ["anime", "book"],
         autoSync: true,
         pageTitle: "My Shelf",
       });
       expect(saved.bangumiUsername).toBe("rinuser");
+      expect(writeCalls).toBeGreaterThan(0);
 
       const configRow = sqlite
         .prepare("SELECT value_json, is_public FROM site_settings WHERE key = 'mediaShelf.config'")
@@ -1221,14 +1258,185 @@ describe("media-shelf security regressions", () => {
       expect(JSON.parse(configRow?.value_json ?? "{}")).toMatchObject({
         bangumiUsername: "rinuser",
         autoSync: true,
+        pageTitle: "My Shelf",
       });
 
-      const epochRow = sqlite
+      const epochRow1 = sqlite
         .prepare("SELECT value_json FROM site_settings WHERE key = ?")
         .get(SETTING_KEYS.CACHE_EPOCH) as { value_json: string } | null;
-      expect(epochRow?.value_json).toBe("5");
+      expect(epochRow1?.value_json).toBe("6");
+
+      // 2) Identical write is skipped completely (zero writes, no epoch bump)
+      writeCalls = 0;
+      await writeMediaShelfConfig(trackedDb, {
+        bangumiUsername: "rinuser",
+        syncTypes: ["anime", "book"],
+        autoSync: true,
+        pageTitle: "My Shelf",
+      });
+      expect(writeCalls).toBe(0);
+      const epochRow2 = sqlite
+        .prepare("SELECT value_json FROM site_settings WHERE key = ?")
+        .get(SETTING_KEYS.CACHE_EPOCH) as { value_json: string } | null;
+      expect(epochRow2?.value_json).toBe("6");
+
+      // 3) Private-only change updates config without bumping cache_epoch
+      writeCalls = 0;
+      await writeMediaShelfConfig(trackedDb, {
+        bangumiUsername: "otheruser",
+        syncTypes: ["anime", "book"],
+        autoSync: true,
+        pageTitle: "My Shelf",
+      });
+      expect(writeCalls).toBeGreaterThan(0);
+      const epochRow3 = sqlite
+        .prepare("SELECT value_json FROM site_settings WHERE key = ?")
+        .get(SETTING_KEYS.CACHE_EPOCH) as { value_json: string } | null;
+      expect(epochRow3?.value_json).toBe("6");
+
+      // 4) Changing pageTitle bumps cache_epoch again
+      await writeMediaShelfConfig(trackedDb, {
+        bangumiUsername: "otheruser",
+        syncTypes: ["anime", "book"],
+        autoSync: true,
+        pageTitle: "Updated Shelf",
+      });
+      const epochRow4 = sqlite
+        .prepare("SELECT value_json FROM site_settings WHERE key = ?")
+        .get(SETTING_KEYS.CACHE_EPOCH) as { value_json: string } | null;
+      expect(epochRow4?.value_json).toBe("7");
     } finally {
       sqlite.close();
+    }
+  });
+
+  it("admin write routes return 503 with X-Rin-Degraded and skipD1Bookmark on D1 quota/read-only errors", async () => {
+    const quotaErr = new Error("D1_ERROR: daily row write limit exceeded");
+    const transientErr = new Error("D1_ERROR: temporary overload");
+    const origWarn = console.warn;
+    console.warn = () => {};
+
+    const mountWithWriteErr = (writeErr: Error) => {
+      const { d1: baseDb, sqlite } = createSqliteD1();
+      const db: RinD1Database = {
+        prepare: (sql) => {
+          const isWrite = /^\s*(INSERT|UPDATE|DELETE|CREATE)\b/i.test(sql);
+          if (isWrite) {
+            const failStmt = (): RinD1PreparedStatement => ({
+              bind: () => failStmt(),
+              all: async () => {
+                throw writeErr;
+              },
+              first: async () => {
+                throw writeErr;
+              },
+              run: async () => {
+                throw writeErr;
+              },
+            });
+            return failStmt();
+          }
+          return baseDb.prepare(sql);
+        },
+        batch: async (stmts) => {
+          for (const stmt of stmts) {
+            await stmt.all();
+          }
+          return [];
+        },
+      };
+      sqlite
+        .prepare(
+          "INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES (?, ?, 0, '2026-01-01T00:00:00.000Z')",
+        )
+        .run(
+          "mediaShelf.config",
+          JSON.stringify({
+            bangumiUsername: "rinuser",
+            syncTypes: ["anime"],
+            autoSync: false,
+            pageTitle: "",
+          }),
+        );
+      const outer = new Router<ServerEnv>();
+      let capturedError: unknown;
+      outer.onError((err, c) => {
+        capturedError = err;
+        return c.json({ error: "internal" }, 500);
+      });
+      outer.use("*", async (c, next) => {
+        c.set("rawDb", db as unknown as D1Database);
+        c.set("user", { id: 1, role: "admin" } as never);
+        await next();
+      });
+      outer.route("/v1/admin/media-shelf", createMediaShelfRoutes());
+      return { outer, sqlite, getCapturedError: () => capturedError };
+    };
+
+    try {
+      const quotaApp = mountWithWriteErr(quotaErr);
+      try {
+        const requests = [
+          new Request("https://example.com/v1/admin/media-shelf/items", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category: "anime", status: "watching", title: "Frieren" }),
+          }),
+          new Request("https://example.com/v1/admin/media-shelf/items/1", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: "Frieren S2" }),
+          }),
+          new Request("https://example.com/v1/admin/media-shelf/items/1", {
+            method: "DELETE",
+          }),
+          new Request("https://example.com/v1/admin/media-shelf/config", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              bangumiUsername: "rinuser",
+              syncTypes: ["anime"],
+              autoSync: false,
+              pageTitle: "New Title",
+            }),
+          }),
+          new Request("https://example.com/v1/admin/media-shelf/sync-bangumi", {
+            method: "POST",
+          }),
+        ];
+        for (const req of requests) {
+          const res = await quotaApp.outer.fetch(req);
+          expect(res.status).toBe(503);
+          expect(res.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+          expect(res.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+        }
+        expect(quotaApp.getCapturedError()).toBeUndefined();
+      } finally {
+        quotaApp.sqlite.close();
+      }
+
+      const transientApp = mountWithWriteErr(transientErr);
+      try {
+        const res = await transientApp.outer.fetch(
+          new Request("https://example.com/v1/admin/media-shelf/config", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              bangumiUsername: "rinuser",
+              syncTypes: ["anime"],
+              autoSync: false,
+              pageTitle: "New Title",
+            }),
+          }),
+        );
+        expect(res.status).toBe(500);
+        expect(res.headers.get("X-Rin-Degraded")).toBeNull();
+        expect(transientApp.getCapturedError()).toBe(transientErr);
+      } finally {
+        transientApp.sqlite.close();
+      }
+    } finally {
+      console.warn = origWarn;
     }
   });
 

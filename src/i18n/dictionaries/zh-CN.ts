@@ -14,8 +14,6 @@ export const mediaShelfDict = {
     statusCompleted: "已看",
     statusWishlist: "想看",
     statusDropped: "搁置",
-    sourceManual: "手动",
-    sourceBangumi: "Bangumi",
     addItem: "添加条目",
     editItem: "编辑条目",
     deleteItem: "删除",
@@ -70,7 +68,6 @@ export const mediaShelfDict = {
     externalLinkLabel: "详情",
     cancel: "取消",
     edit: "编辑",
-    totalCount: "共 {{count}} 项",
     taskSyncBangumi: "同步 Bangumi 收藏",
   },
 } as const;
