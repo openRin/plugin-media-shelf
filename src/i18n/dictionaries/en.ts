@@ -14,8 +14,6 @@ export const mediaShelfDict = {
     statusCompleted: "Completed",
     statusWishlist: "Wishlist",
     statusDropped: "On Hold / Dropped",
-    sourceManual: "Manual",
-    sourceBangumi: "Bangumi",
     addItem: "Add item",
     editItem: "Edit item",
     deleteItem: "Delete",
@@ -71,7 +69,6 @@ export const mediaShelfDict = {
     externalLinkLabel: "Details",
     cancel: "Cancel",
     edit: "Edit",
-    totalCount: "{{count}} items",
     taskSyncBangumi: "Sync Bangumi collections",
   },
 } as const;

@@ -14,8 +14,6 @@ export const mediaShelfDict = {
     statusCompleted: "完了",
     statusWishlist: "気になる",
     statusDropped: "中断",
-    sourceManual: "手動",
-    sourceBangumi: "Bangumi",
     addItem: "項目を追加",
     editItem: "項目を編集",
     deleteItem: "削除",
@@ -70,7 +68,6 @@ export const mediaShelfDict = {
     externalLinkLabel: "詳細",
     cancel: "キャンセル",
     edit: "編集",
-    totalCount: "{{count}} 件",
     taskSyncBangumi: "Bangumi コレクションを同期",
   },
 } as const;

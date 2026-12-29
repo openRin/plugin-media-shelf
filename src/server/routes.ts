@@ -1,10 +1,15 @@
 import type { RinD1Database } from "@openrin/contracts";
-import { Router } from "@openrin/contracts/router";
+import { Router, type RouterContext } from "@openrin/contracts/router";
 import { prepareCacheEpochBumpStatement } from "@openrin/core";
 import type { QueueService } from "@openrin/plugin-kernel/server";
 import type { ServerEnv } from "@openrin/server";
 import { requirePermission } from "@openrin/server/auth";
-import { localizedErrorPayload, validateJson } from "@openrin/server/errors";
+import { skipD1Bookmark } from "@openrin/server/d1-session";
+import {
+  isD1ReadOnlyOrQuotaError,
+  localizedErrorPayload,
+  validateJson,
+} from "@openrin/server/errors";
 import { syncBangumiCollections } from "../lib/bangumi-sync.ts";
 import {
   createManualShelfItem,
@@ -39,6 +44,16 @@ export interface MediaShelfRouteDeps {
 function parsePositiveId(raw: string): number | null {
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+}
+
+async function d1QuotaResponse(c: RouterContext<ServerEnv>, action: string, err: unknown) {
+  console.warn(`[media-shelf] ${action} degraded due to D1 quota/read-only:`, err);
+  skipD1Bookmark(c);
+  return c.json(
+    await localizedErrorPayload(c, "SERVICE_UNAVAILABLE", "common.d1QuotaExceeded"),
+    503,
+    { "X-Rin-Degraded": "d1-write-quota" },
+  );
 }
 
 async function bumpCacheEpochSafe(db: RinD1Database): Promise<void> {
@@ -101,11 +116,18 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
     validateJson(CreateShelfItemSchema, "mediaShelf.invalidPayload"),
     async (c) => {
       const db = c.get("rawDb");
-      await ensureMediaShelfTables(db);
       const input = c.req.valid<CreateShelfItemInput>("json");
-      const item = await createManualShelfItem(db, input);
-      await bumpCacheEpochSafe(db);
-      return c.json(item, 201);
+      try {
+        await ensureMediaShelfTables(db);
+        const item = await createManualShelfItem(db, input);
+        await bumpCacheEpochSafe(db);
+        return c.json(item, 201);
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          return d1QuotaResponse(c, "POST /items", err);
+        }
+        throw err;
+      }
     },
   );
 
@@ -121,14 +143,21 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
         );
       }
       const db = c.get("rawDb");
-      await ensureMediaShelfTables(db);
       const input = c.req.valid<UpdateShelfItemInput>("json");
-      const updated = await updateShelfItemById(db, id, input);
-      if (!updated) {
-        return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
+      try {
+        await ensureMediaShelfTables(db);
+        const updated = await updateShelfItemById(db, id, input);
+        if (!updated) {
+          return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
+        }
+        await bumpCacheEpochSafe(db);
+        return c.json(updated);
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          return d1QuotaResponse(c, "PUT /items/:id", err);
+        }
+        throw err;
       }
-      await bumpCacheEpochSafe(db);
-      return c.json(updated);
     },
   );
 
@@ -141,13 +170,20 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
       );
     }
     const db = c.get("rawDb");
-    await ensureMediaShelfTables(db);
-    const deleted = await deleteShelfItemById(db, id);
-    if (!deleted) {
-      return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
+    try {
+      await ensureMediaShelfTables(db);
+      const deleted = await deleteShelfItemById(db, id);
+      if (!deleted) {
+        return c.json(await localizedErrorPayload(c, "NOT_FOUND", "mediaShelf.notFound"), 404);
+      }
+      await bumpCacheEpochSafe(db);
+      return c.json({ ok: true, id });
+    } catch (err) {
+      if (isD1ReadOnlyOrQuotaError(err)) {
+        return d1QuotaResponse(c, "DELETE /items/:id", err);
+      }
+      throw err;
     }
-    await bumpCacheEpochSafe(db);
-    return c.json({ ok: true, id });
   });
 
   app.get("/config", async (c) => {
@@ -160,96 +196,112 @@ export function createMediaShelfRoutes(deps: MediaShelfRouteDeps = {}) {
     validateJson(MediaShelfConfigSchema, "mediaShelf.invalidConfig"),
     async (c) => {
       const input = c.req.valid<MediaShelfConfigInput>("json");
-      const saved = await writeMediaShelfConfig(c.get("rawDb"), input);
-      return c.json(saved);
+      try {
+        const saved = await writeMediaShelfConfig(c.get("rawDb"), input);
+        return c.json(saved);
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          return d1QuotaResponse(c, "PUT /config", err);
+        }
+        throw err;
+      }
     },
   );
 
   app.post("/sync-bangumi", async (c) => {
     const db = c.get("rawDb");
-    await ensureMediaShelfTables(db);
-    const config = await readMediaShelfConfig(db);
-    if (!config.bangumiUsername) {
-      return c.json(
-        await localizedErrorPayload(c, "VALIDATION_ERROR", "mediaShelf.bangumiUsernameRequired"),
-        400,
-      );
-    }
-
-    const queue = deps.getQueue?.();
-    if (queue) {
-      type TaskCapableQueue = QueueService & {
-        startJob?: (
-          spec: Record<string, unknown>,
-        ) => Promise<{ id: string; generation: number } | null>;
-        cancelJob?: (jobId: string) => Promise<unknown>;
-        enqueue(
-          env: Record<string, unknown>,
-          execCtx: unknown,
-          task: { type: string; data: Record<string, unknown> },
-          options?: { jobId?: string; generation?: number; managed?: boolean },
-        ): Promise<"queue" | "async">;
-      };
-      const taskQueue = queue as TaskCapableQueue;
-      const job =
-        typeof taskQueue.startJob === "function"
-          ? await taskQueue
-              .startJob({
-                type: MEDIA_SHELF_SYNC_TASK,
-                pluginId: "media-shelf",
-                title: "mediaShelf.taskSyncBangumi",
-                permission: "site:manage",
-                createdBy: c.get("user")?.id ?? null,
-                dedupeKey: "media-shelf:sync-bangumi",
-                total: 1,
-                status: "queued",
-                cacheScope: MEDIA_SHELF_CACHE_SCOPE,
-                supersedeActive: true,
-              })
-              .catch((err) => {
-                console.warn("[media-shelf] Failed to start background job:", err);
-                return null;
-              })
-          : null;
-      const taskPayload = {
-        type: MEDIA_SHELF_SYNC_TASK,
-        data: {
-          username: config.bangumiUsername,
-          syncTypes: [...config.syncTypes],
-        },
-      };
-      try {
-        const mode = job
-          ? await taskQueue.enqueue(
-              (c.env ?? {}) as unknown as Record<string, unknown>,
-              c.executionCtx,
-              taskPayload,
-              { jobId: job.id, generation: job.generation, managed: true },
-            )
-          : await queue.enqueue(
-              (c.env ?? {}) as unknown as Record<string, unknown>,
-              c.executionCtx,
-              taskPayload,
-            );
-        return c.json({ queued: true, mode, username: config.bangumiUsername });
-      } catch (err) {
-        if (job && typeof taskQueue.cancelJob === "function") {
-          await taskQueue.cancelJob(job.id).catch(() => {});
-        }
-        throw err;
+    try {
+      await ensureMediaShelfTables(db);
+      const config = await readMediaShelfConfig(db);
+      if (!config.bangumiUsername) {
+        return c.json(
+          await localizedErrorPayload(c, "VALIDATION_ERROR", "mediaShelf.bangumiUsernameRequired"),
+          400,
+        );
       }
-    }
 
-    const result = await syncBangumiCollections(db, {
-      username: config.bangumiUsername,
-      syncTypes: config.syncTypes,
-      fetchImpl: deps.fetchImpl,
-    });
-    return c.json({
-      queued: false,
-      mode: "inline",
-      ...result,
-    });
+      const queue = deps.getQueue?.();
+      if (queue) {
+        type TaskCapableQueue = QueueService & {
+          startJob?: (
+            spec: Record<string, unknown>,
+          ) => Promise<{ id: string; generation: number } | null>;
+          cancelJob?: (jobId: string) => Promise<unknown>;
+          enqueue(
+            env: Record<string, unknown>,
+            execCtx: unknown,
+            task: { type: string; data: Record<string, unknown> },
+            options?: { jobId?: string; generation?: number; managed?: boolean },
+          ): Promise<"queue" | "async">;
+        };
+        const taskQueue = queue as TaskCapableQueue;
+        const job =
+          typeof taskQueue.startJob === "function"
+            ? await taskQueue
+                .startJob({
+                  type: MEDIA_SHELF_SYNC_TASK,
+                  pluginId: "media-shelf",
+                  title: "mediaShelf.taskSyncBangumi",
+                  permission: "site:manage",
+                  createdBy: c.get("user")?.id ?? null,
+                  dedupeKey: "media-shelf:sync-bangumi",
+                  total: 1,
+                  status: "queued",
+                  cacheScope: MEDIA_SHELF_CACHE_SCOPE,
+                  supersedeActive: true,
+                })
+                .catch((err) => {
+                  console.warn("[media-shelf] Failed to start background job:", err);
+                  return null;
+                })
+            : null;
+        const taskPayload = {
+          type: MEDIA_SHELF_SYNC_TASK,
+          data: {
+            username: config.bangumiUsername,
+            syncTypes: [...config.syncTypes],
+          },
+        };
+        try {
+          const mode = job
+            ? await taskQueue.enqueue(
+                (c.env ?? {}) as unknown as Record<string, unknown>,
+                c.executionCtx,
+                taskPayload,
+                { jobId: job.id, generation: job.generation, managed: true },
+              )
+            : await queue.enqueue(
+                (c.env ?? {}) as unknown as Record<string, unknown>,
+                c.executionCtx,
+                taskPayload,
+              );
+          return c.json({ queued: true, mode, username: config.bangumiUsername });
+        } catch (err) {
+          if (job && typeof taskQueue.cancelJob === "function") {
+            await taskQueue.cancelJob(job.id).catch((cancelErr) => {
+              console.warn("[media-shelf] Failed to cancel background job:", cancelErr);
+            });
+          }
+          throw err;
+        }
+      }
+
+      const result = await syncBangumiCollections(db, {
+        username: config.bangumiUsername,
+        syncTypes: config.syncTypes,
+        fetchImpl: deps.fetchImpl,
+      });
+      return c.json({
+        queued: false,
+        mode: "inline",
+        ...result,
+      });
+    } catch (err) {
+      if (isD1ReadOnlyOrQuotaError(err)) {
+        return d1QuotaResponse(c, "POST /sync-bangumi", err);
+      }
+      throw err;
+    }
   });
 
   return app;
